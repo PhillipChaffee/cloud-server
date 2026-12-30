@@ -11,6 +11,7 @@ from subprocess import check_output
 import sys
 
 HERE = Path(__file__).resolve().parent
+SOURCE = HERE.parents[1] / "ops/obsidian"
 stage = runpy.run_path(str(HERE / "stage"))
 PINS = stage["PINS"]
 require = stage["require"]
@@ -37,17 +38,26 @@ def residue(root):
             yield log
 
 
+def check_asset(src, dest):
+    require(src.is_file() and src.resolve() == src and dest.is_file() and dest.resolve() == dest
+            and dest.stat().st_mode & 0o7777 == stage["asset_mode"](src.name)
+            and dest.read_bytes() == src.read_bytes(), f"invalid asset {dest.name}")
+
+
 def check_payload(root):
     systemd = root / "etc/systemd/system"
     for unit in ("ssh.service", "ssh.socket"):
         require(os.readlink(systemd / unit) == "/dev/null", "SSH not masked")
-    require((systemd / "guard.service").is_file(), "missing boot guard")
+    check_asset(SOURCE / "host/guard.service", systemd / "guard.service")
     order = (systemd / "systemd-networkd.service.d/guard.conf").read_text().splitlines()
     require({"Requires=guard.service", "After=guard.service"} <= set(order), "unguarded network")
     for path in ("var/lib/tailscale", "usr/sbin/tailscaled", "usr/bin/tailscale",
                  "opt/couchdb", "root/.erlang.cookie", "home/*/.erlang.cookie"):
         require(not any(root.glob(path)), "unexpected application state")
     vault = root / "opt/vault"
+    for group, names in stage["ASSETS"].items():
+        for name in names.split():
+            check_asset(SOURCE / group / name, vault / group / name)
     manifest = json.loads((vault / "packages.lock.json").read_text())
     require(re.fullmatch("[1-9][0-9]*", manifest["base_image_id"]), "missing base")
     files = manifest["offline"]

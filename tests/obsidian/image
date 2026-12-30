@@ -33,7 +33,7 @@ class Image(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.tty = self.write("dev/tty1", "")
         self.write("etc/machine-id", "uninitialized\n")
-        self.write("etc/systemd/system/guard.service", "fixture")
+        self.write("etc/systemd/system/guard.service", "guard.service").chmod(0o644)
         self.write("etc/systemd/system/systemd-networkd.service.d/guard.conf",
                    "[Unit]\nRequires=guard.service\nAfter=guard.service\n")
         for unit in ("ssh.service", "ssh.socket"):
@@ -54,7 +54,14 @@ class Image(unittest.TestCase):
         self.args = ["a" * 32, "52", "b" * 64]
         self.calls = []
         self.replace(seal["seal"], run=self.run_guest, sync=lambda: self.calls.append("sync"))
-        self.replace(seal["inspect_image"], PINS=self.pins)
+        self.source = self.root / "src"
+        self.vault = self.root / "opt/vault"
+        for group, names in stage["ASSETS"].items():
+            for name in names.split():
+                self.write(f"src/{group}/{name}", name)
+        self.write("src/db/secret", "fixture")
+        stage["assets"](self.source, self.vault)
+        self.replace(seal["inspect_image"], PINS=self.pins, SOURCE=self.source)
 
     def write(self, name, data):
         path = self.root / name
@@ -132,15 +139,37 @@ class Image(unittest.TestCase):
         self.no_pass()
 
     def test_allowlist(self):
-        for group, names in stage["ASSETS"].items():
-            for name in names.split():
-                self.write(f"src/{group}/{name}", "public")
-        self.write("src/db/secret", "fixture")
-        vault = self.root / "opt/vault"
-        stage["assets"](self.root / "src", vault)
+        vault = self.vault
         self.assertFalse((vault / "db/secret").exists())
         self.assertTrue(os.access(vault / "host/bootstrap", os.X_OK))
         self.assertFalse(os.access(vault / "host/guard.service", os.X_OK))
+
+    def test_members_required_in_source(self):
+        (self.source / "db/members.py").unlink()
+        dest = self.root / "empty"
+        dest.mkdir()
+        with self.assertRaisesRegex(ValueError, "members.py"):
+            stage["assets"](self.source, dest)
+
+    def test_missing_members(self):
+        (self.vault / "db/members.py").unlink()
+        self.no_pass()
+
+    def test_missing_rules(self):
+        (self.vault / "host/guard.nft").unlink()
+        self.no_pass()
+
+    def test_modified_bootstrap(self):
+        (self.vault / "host/bootstrap").write_text("modified")
+        self.no_pass()
+
+    def test_nonexecutable_bootstrap(self):
+        (self.vault / "host/bootstrap").chmod(0o644)
+        self.no_pass()
+
+    def test_modified_installed_guard(self):
+        self.write("etc/systemd/system/guard.service", "modified")
+        self.no_pass()
 
     def test_pin_rejected_during_staging(self):
         self.replace(stage["inventory"], check_output=lambda *a, **kw: "tailscale 1.106.6 amd64")

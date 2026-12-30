@@ -114,17 +114,19 @@ def packages(work, vault, base_id):
     return dict(base_image_id=base_id, installed=installed, offline=files)
 
 
+def asset_mode(name):
+    return 0o755 if "." not in name or name.endswith(".py") else 0o644
+
+
 def assets(source, vault):
     for group, names in ASSETS.items():
         dest = vault / group
         dest.mkdir()
         for name in names.split():
             src = source / group / name
-            if name == "members.py" and not src.exists():
-                continue
             require(src.is_file() and src.resolve() == src, f"missing or linked asset {name}")
             shutil.copyfile(src, dest / name)
-            (dest / name).chmod(0o755 if "." not in name or name.endswith(".py") else 0o644)
+            (dest / name).chmod(asset_mode(name))
 
 
 def main(base_id):
