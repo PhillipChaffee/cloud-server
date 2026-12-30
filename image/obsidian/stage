@@ -50,7 +50,8 @@ def repository(work, name):
     source.write_text(f"Types: deb\nURIs: {repo['url']}\nSuites: {suites}\n"
                       "Components: main\nArchitectures: amd64\n"
                       f"Signed-By: {key} {repo['fingerprint']}\n")
-    options = ["-o", f"Dir::Etc::sourcelist={source}", "-o", "Dir::Etc::sourceparts=-",
+    (path / "empty").mkdir()
+    options = ["-o", f"Dir::Etc::sourcelist={source}", "-o", f"Dir::Etc::sourceparts={path}/empty",
                "-o", f"Dir::State::lists={lists}", "-o", "Dir::Cache::pkgcache=",
                "-o", "Dir::Cache::srcpkgcache=", "-o", "Acquire::Languages=none"]
     check_call(["apt-get", *options, "--error-on=any", "update"])
@@ -77,19 +78,28 @@ def inventory(folder, ubuntu):
 def offline_check(root):
     # Use the guest's dpkg status with neither remote candidates nor a host cache.
     debs = sorted((root / "opt/vault/debs").glob("*.deb"))
-    check_call(["apt-get", "--simulate", "--no-download", "--no-remove",
-                "--no-install-recommends", "-o", "Dir::Etc::sourcelist=-",
-                "-o", "Dir::Etc::sourceparts=-", "-o", "Dir::Cache::pkgcache=",
-                "-o", "Dir::Cache::srcpkgcache=",
-                "-o", f"Dir::State::status={root}/var/lib/dpkg/status", "install", *debs])
+    with TemporaryDirectory() as empty:
+        source = Path(empty) / "empty.list"
+        source.touch()
+        check_call(["apt-get", "--simulate", "--no-download", "--no-remove",
+                    "--no-install-recommends", "-o", f"Dir::Etc::sourcelist={source}",
+                    "-o", f"Dir::Etc::sourceparts={empty}", "-o", f"Dir::State::lists={empty}",
+                    "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+                    "-o", f"Dir::State::status={root}/var/lib/dpkg/status", "install", *debs])
 
 
 def packages(work, vault, base_id):
     debs = vault / "debs"
     debs.mkdir()
+    download = work / "download"
+    download.mkdir()
+    shutil.chown(download, user="_apt")
     for app in APPS:
         options = repository(work, app)
-        check_call(["apt-get", *options, "download", f"{app}={PINS[app]['version']}"], cwd=debs)
+        check_call(["apt-get", *options, "download", f"{app}={PINS[app]['version']}"], cwd=download)
+    for file in download.glob("*.deb"):
+        require(file.is_file() and not file.is_symlink(), "invalid download")
+        shutil.copyfile(file, debs / file.name)
     ubuntu = repository(work, "ubuntu")
     apps = inventory(debs, ubuntu)
     require(len(apps) == 2, "missing applications")

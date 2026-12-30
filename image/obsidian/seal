@@ -102,6 +102,10 @@ def seal(root, args):
         else:
             shutil.rmtree(path)
     inspect_image(root)
+    # Shutdown can recreate wtmp even with utmp masked. Check the underlying
+    # logs first, then keep subsequent writes off the disk until poweroff.
+    run("mount", "-t", "tmpfs", "-o", "nosuid,nodev,noexec,mode=755,size=4M",
+        "tmpfs", str(root / "var/log"))
     sync()
     with (root / "dev/tty1").open("w") as tty:
         print("PASS", *args, file=tty)

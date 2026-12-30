@@ -19,7 +19,8 @@ stage = runpy.run_path(str(here / "stage"))
 seal = runpy.run_path(str(here / "seal"))
 if len(sys.argv) > 2:
     root = Path(sys.argv[2]).resolve(strict=True)
-    if len(sys.argv) != 3 or root == Path("/") or not os.path.ismount(root):
+    if len(sys.argv) != 3 or root == Path("/") or not os.path.ismount(root) \
+            or not os.statvfs(root).f_flag & os.ST_RDONLY:
         sys.exit("use a separate read-only guest mount")
     seal["inspect_image"](root)
     stage["offline_check"](root)
@@ -95,6 +96,9 @@ class Image(unittest.TestCase):
             self.assertFalse(path.exists() and path.stat().st_size, name)
         self.assertEqual(self.calls[0], "cloud-init status --wait")
         self.assertIn("cloud-init clean --logs --machine-id --seed --configs all", self.calls)
+        self.assertIn("systemd-update-utmp.service", self.calls[1])
+        self.assertEqual(self.calls[-2], "mount -t tmpfs -o nosuid,nodev,noexec,mode=755,size=4M tmpfs "
+                         + str(self.root / "var/log"))
         self.assertEqual(self.calls[-1], "sync")
         self.assertEqual(self.tty.read_text(), "PASS " + " ".join(self.args) + "\n")
 
@@ -102,6 +106,15 @@ class Image(unittest.TestCase):
         with self.assertRaises((ValueError, RuntimeError, subprocess.CalledProcessError)):
             seal["seal"](self.root, self.args)
         self.assertEqual(self.tty.read_text(), "")
+
+    def test_failed_writer_control(self):
+        for command in ("systemctl", "mount"):
+            def fail(*args):
+                if args[0] == command:
+                    raise subprocess.CalledProcessError(1, args)
+                return self.run_guest(*args)
+            self.replace(seal["seal"], run=fail)
+            self.no_pass()
 
     def test_failed_cloud_init(self):
         def fail(*command):
@@ -179,11 +192,22 @@ class Image(unittest.TestCase):
     def test_scoped_ubuntu_source(self):
         self.replace(stage["repository"], check_call=self.calls.append)
         options = stage["repository"](self.root, "ubuntu")
-        self.assertIn("Dir::Etc::sourceparts=-", options)
+        self.assertIn(f"Dir::Etc::sourceparts={self.root}/ubuntu/empty", options)
         source = (self.root / "ubuntu/vault.sources").read_text()
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg "
                       "F6ECB3762474EDA9D21B7022871920D1991BC93C", source)
         self.assertIn("--error-on=any", self.calls[0])
+
+    def test_offline_sources(self):
+        def inspect(args):
+            options = dict(v.split("=", 1) for v in args if "=" in str(v))
+            self.assertEqual(Path(options["Dir::Etc::sourcelist"]).read_bytes(), b"")
+            self.assertTrue(Path(options["Dir::Etc::sourceparts"]).is_dir())
+            self.assertIn("--no-download", args)
+            self.assertIn("--simulate", args)
+            self.assertIn(self.debs / "dependency_1_amd64.deb", args)
+        self.replace(stage["offline_check"], check_call=inspect)
+        stage["offline_check"](self.root)
 
     def test_sources(self):
         lock = json.loads((here / "packages.lock.json").read_text())

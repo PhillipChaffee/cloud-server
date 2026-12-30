@@ -1,0 +1,18 @@
+#cloud-config
+allow_public_ssh_keys: false
+ssh_keys: {}
+write_files:
+  - path: /run/vault-build/payload.tar.xz
+    permissions: '0600'
+    encoding: b64
+    content: @BUNDLE@
+runcmd:
+  - |
+    set -eu
+    cd /run/vault-build
+    echo '@DIGEST@  payload.tar.xz' | sha256sum --check -
+    tar -xJf payload.tar.xz
+    server=$(curl --noproxy '*' -fsS --max-time 10 http://169.254.169.254/hetzner/v1/metadata/instance-id)
+    /usr/bin/python3 -I /run/vault-build/image/obsidian/stage @BASE@
+    systemd-run --no-block --unit=vault-seal --property=After=cloud-final.service \
+      /usr/bin/python3 -I /run/vault-build/image/obsidian/seal @RUN@ "$server" @DIGEST@
