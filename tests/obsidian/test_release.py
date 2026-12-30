@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
-from tools.obsidian.release import permitted
+from tools.obsidian import release
 
 SERVER = "hcloud_server.sync"
 FIREWALL = "hcloud_firewall.sync"
@@ -89,22 +90,41 @@ def fixture(mode):
     return dict(manifest=manifest, inventory=inv, plan=plan, **{"vault.tfvars": inputs})
 
 
-def archive():
+def archive(plan):
     root = Path("infra/obsidian")
     files = {"tfconfig/m-/" + p.name: p.read_bytes() for p in root.glob("*.tf")}
     files["tfconfig/modules.json"] = b'[{"Key":"","Dir":"."}]'
     files[".terraform.lock.hcl"] = (root / ".terraform.lock.hcl").read_bytes()
-    files.update(dict.fromkeys(("tfplan", "tfstate", "tfstate-prev"), b"fixture"))
+    files.update(dict.fromkeys(("tfstate", "tfstate-prev"), b"fixture"))
+    files["tfplan"] = json.dumps(plan, sort_keys=True).encode()
     return files
+
+
+def terraform_stub(path, version, fail_show):
+    root = Path("infra/obsidian").resolve()
+    cli = path.parent / "terraform"
+    cli.write_text(f"""#!{sys.executable} -I
+import json, os, sys, zipfile
+assert not any(name.startswith(("TF_LOG", "TF_CLI_ARGS", "HCLOUD")) for name in os.environ)
+if sys.argv[1:] == ["version", "-json"]:
+    print(json.dumps(dict(terraform_version={version!r})))
+else:
+    assert sys.argv[1:] == ["-chdir={root}", "show", "-json", "{path.resolve()}"]
+    with zipfile.ZipFile(sys.argv[-1]) as saved:
+        sys.stdout.buffer.write(saved.read("tfplan"))
+    if {fail_show!r}:
+        sys.exit("private diagnostic")
+""")
+    cli.chmod(0o700)
 
 
 class Plan(unittest.TestCase):
     def test_pinned_release(self):
-        self.assertFalse(permitted("refresh", {SERVER: ["delete", "create"]}))
-        self.assertFalse(permitted("steady", {SERVER: ["create"]}))
-        self.assertTrue(permitted("steady", {}))
+        self.assertFalse(release.permitted("refresh", {SERVER: ["delete", "create"]}))
+        self.assertFalse(release.permitted("steady", {SERVER: ["create"]}))
+        self.assertTrue(release.permitted("steady", {}))
 
-    def check(self, mode, files, valid=False, entries=None):
+    def check(self, mode, files, valid=False, entries=None, version="1.16.2", fail_show=False):
         with tempfile.TemporaryDirectory() as directory:
             for name, body in files.items():
                 Path(directory, name + ".json").write_text(json.dumps(body))
@@ -113,10 +133,13 @@ class Plan(unittest.TestCase):
                 path.write_bytes(b"damaged")
             else:
                 with zipfile.ZipFile(path, "w") as saved:
-                    for name, content in archive().items() if entries is None else entries:
+                    for name, content in archive(files["plan"]).items() if entries is None else entries:
                         saved.writestr(name, content)
-            result = subprocess.run([sys.executable, "tools/obsidian/release.py", "check", directory, mode],
-                                    capture_output=True)
+            if version:
+                terraform_stub(path, version, fail_show)
+            env = {"PATH": directory, "TF_LOG": "TRACE", "TF_CLI_ARGS_show": "-help", "HCLOUD_TOKEN": "fixture"}
+            result = subprocess.run([sys.executable, "-B", release.__file__, "check", ".", mode],
+                                    cwd=directory, capture_output=True, env=env, timeout=10)
             self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
             self.assertEqual(result.stdout, b"")
             self.assertEqual(result.stderr, b"" if valid else b"release rejected\n")
@@ -126,18 +149,51 @@ class Plan(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.check(mode, fixture(mode), True)
 
+    def test_swapped_plan(self):
+        files = fixture("refresh")
+        other = copy.deepcopy(files)
+        other["vault.tfvars"]["egress"] = dict(other["vault.tfvars"]["egress"], https=["192.0.2.20/32"])
+        other["plan"]["variables"]["egress"]["value"] = other["vault.tfvars"]["egress"]
+        other["plan"]["resource_changes"][1]["change"]["after"]["rule"] = rules(20)
+        self.check("refresh", other, True)
+        self.check("refresh", files, entries=archive(other["plan"]).items())
+
+    def test_failed_show(self):
+        self.check("create", fixture("create"), fail_show=True)
+        self.check("create", fixture("create"), version="1.16.1")
+        self.check("create", fixture("create"), version=None)
+        files = fixture("create")
+        entries = archive(files["plan"])
+        duplicate = b'{"complete":false,' + entries["tfplan"][1:]
+        for output in (b"private diagnostic", duplicate):
+            self.check("create", files, entries={**entries, "tfplan": output}.items())
+
+    def test_report_changes_json_type(self):
+        files = fixture("create")
+        entries = archive(files["plan"])
+        files["plan"]["complete"] = 1
+        self.check("create", files, entries=entries.items())
+
+    def test_timeout(self):
+        version = subprocess.CompletedProcess([], 0, stdout=b'{"terraform_version":"1.16.2"}')
+        with patch("subprocess.run", side_effect=[version, subprocess.TimeoutExpired("terraform", 20)]) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                release.show_plan(Path("vault.plan").absolute())
+            self.assertLessEqual(sum(call.kwargs["timeout"] for call in run.call_args_list), 30)
+
     def test_saved_config(self):
         # Terraform reports identical references for both expressions.
         main = "tfconfig/m-/main.tf"
-        files = archive()
+        evidence = fixture("create")
+        files = archive(evidence["plan"])
         wrong = files[main].replace(b"[hcloud_firewall.sync.id]", b"[hcloud_firewall.sync.id + 1]")
         self.assertNotEqual(files[main], wrong)
         for name, content in ((main, wrong), ("tfconfig/m-/more.tf", b""),
                               ("tfconfig/m-/override.tf.json", b"{}")):
             with self.subTest(name=name):
-                self.check("create", fixture("create"), entries={**files, name: content}.items())
+                self.check("create", evidence, entries={**files, name: content}.items())
         with self.assertWarnsRegex(UserWarning, "Duplicate name"):
-            self.check("create", fixture("create"), entries=[*files.items(), (main, files[main])])
+            self.check("create", evidence, entries=[*files.items(), (main, files[main])])
         self.check("steady", fixture("steady"), entries="broken")
 
     def test_rejected(self):

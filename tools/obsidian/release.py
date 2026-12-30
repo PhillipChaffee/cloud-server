@@ -4,12 +4,15 @@ from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import zipfile
 import zlib
 
+TERRAFORM_VERSION = "1.16.2"
 SERVER = "hcloud_server.sync"
 FIREWALL = "hcloud_firewall.sync"
 PROVIDER = "registry.terraform.io/hetznercloud/hcloud"
@@ -95,8 +98,8 @@ def evidence(manifest, inv, values, data):
     kind = inv["server_type"]
     require((kind["name"], kind["architecture"], kind["cores"], kind["cpu_type"],
              kind["memory"], kind["disk"]) == ("cx23", "x86", 2, "shared", 4, 40))
-    hel, = [loc for loc in kind["locations"] if loc["name"] == "hel1"]
-    require(hel["available"] is True and hel["deprecation"] is None)
+    helsinki, = [loc for loc in kind["locations"] if loc["name"] == "hel1"]
+    require(helsinki["available"] is True and helsinki["deprecation"] is None)
     key, = inv["ssh_keys"]
     for item in (key, data["data.hcloud_ssh_key.admin"], data["data.hcloud_ssh_key.pinned"]):
         require(str(item["id"]) == values["key_id"] and item["public_key"] == key["public_key"])
@@ -152,9 +155,23 @@ def check_archive(path):
         require(all(saved.read(name) == content for name, content in expected.items()))
 
 
+def show_plan(path):
+    # No provider credentials, debug logging, CLI arguments or update checks.
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "TF_DATA_DIR") if key in os.environ}
+    env.update(CHECKPOINT_DISABLE="1", TF_IN_AUTOMATION="1")
+
+    def terraform(*args, timeout):
+        result = subprocess.run(["terraform", *args], check=True, timeout=timeout, env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return json.loads(result.stdout, object_pairs_hook=unique)
+
+    require(terraform("version", "-json", timeout=5)["terraform_version"] == TERRAFORM_VERSION)
+    return terraform(f"-chdir={TEMPLATE.parent}", "show", "-json", str(path), timeout=20)
+
+
 def check_plan(plan, mode, values):
     fresh(plan["timestamp"])
-    require(plan["terraform_version"] == "1.16.2" and plan["format_version"] == "1.2")
+    require(plan["terraform_version"] == TERRAFORM_VERSION and plan["format_version"] == "1.2")
     require(plan["complete"] is True and plan["errored"] is False and plan["applyable"] is (mode != "steady"))
     require(plan["checks"] and all(c["status"] == "pass" for c in plan["checks"]))
     for field in ("resource_drift", "deferred_changes", "action_invocations"):
@@ -215,10 +232,15 @@ def check(directory, mode):
     def read(name):
         return json.loads((directory / (name + ".json")).read_text(), object_pairs_hook=unique)
 
-    check_archive(directory / ("steady.plan" if mode == "steady" else "vault.plan"))
+    path = (directory / ("steady.plan" if mode == "steady" else "vault.plan")).resolve(strict=True)
+    check_archive(path)
+    plan = show_plan(path)
+    # Preserve JSON types even where Python considers true and 1 equal.
+    require(json.dumps(plan, sort_keys=True, allow_nan=False) ==
+            json.dumps(read("plan"), sort_keys=True, allow_nan=False))
     values, inv = read("vault.tfvars"), read("inventory")
     validate_inputs(values)
-    data, server, change = check_plan(read("plan"), mode, values)
+    data, server, change = check_plan(plan, mode, values)
     digest = evidence(read("manifest"), inv, values, data)
     require(server["user_data"] == digest and server["ssh_keys"] == [values["key_id"]])
     require(server["image"] == values["image_id"] and server["location"] == "hel1" and server["server_type"] == "cx23")
@@ -266,5 +288,5 @@ if __name__ == "__main__":
         require(command == "check")
         check(Path(path), mode)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError,
-            RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+            RuntimeError, EOFError, subprocess.SubprocessError, zipfile.BadZipFile, zlib.error):
         sys.exit("release rejected")

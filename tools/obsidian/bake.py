@@ -63,7 +63,7 @@ def prepare(directory, root=ROOT):
             and all(isinstance(v, str) for v in values.values()), "invalid build.json")
     for key in ("base_image_id", "build_firewall_id"):
         require(re.fullmatch("[1-9][0-9]*", values[key]), f"invalid {key}")
-    require(re.fullmatch("[0-9a-f]{7,40}", values["revision"]), "invalid revision")
+    require(re.fullmatch("[0-9a-f]{12}", values["revision"]), "invalid revision")
     payload = bundle(root)
     values.update(run_id=secrets.token_hex(16), digest=hashlib.sha256(payload).hexdigest(),
                   run_dir=str(directory))

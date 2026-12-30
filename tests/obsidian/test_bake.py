@@ -25,7 +25,7 @@ class Receipt(unittest.TestCase):
         self.member = self.root / "ops/obsidian/db/members.py"
         if not self.member.exists():
             self.member.write_text("# synthetic member fixture")
-        config = dict(base_image_id="81", build_firewall_id="49", revision="f" * 40)
+        config = dict(base_image_id="81", build_firewall_id="49", revision="f" * 12)
         (self.run_dir / "build.json").write_text(json.dumps(config))
         self.receipt = self.run_dir / "receipt"
 
@@ -36,6 +36,16 @@ class Receipt(unittest.TestCase):
             key, value = line.split(" = ")
             variables[key] = json.loads(value)
         return f"PASS {variables['run_id']} 52 {variables['digest']}\n"
+
+    def test_invalid_revision(self):
+        path = self.run_dir / "build.json"
+        config = json.loads(path.read_text())
+        for revision in ("a" * 11, "a" * 13, "A" * 12):
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "invalid revision"):
+                run = self.root / revision
+                run.mkdir(mode=0o700)
+                (run / "build.json").write_text(json.dumps(dict(config, revision=revision)))
+                prepare(run, self.root)
 
     def test_stale_build(self):
         digest = "a" * 64

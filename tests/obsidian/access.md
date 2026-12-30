@@ -1,6 +1,6 @@
 # Vault access checks
 
-Use fresh TCP connections in both families. Each cell lists every allowed
+Use fresh TCP connections in both families. Each vault row lists every allowed
 port among 22, 443, 5984 and 15984. A dash means none. Policy allows
 HTTPS before publication but the application must remain unavailable until
 Serve is enabled. No other vault grants are permitted.
@@ -14,7 +14,11 @@ Serve is enabled. No other vault grants are permitted.
 | off-tailnet → public IPv4 | – | – |
 | AI → vault | – | – |
 | vault → AI | – | – |
-| peer → existing unrelated service | 443 | 443 |
+| peer → existing unrelated service | baseline | baseline |
+
+For the unrelated service record its legitimate access before any change.
+Compare both phases to that baseline, including all existing permissions
+and denials. The offline fixture uses TCP 443 as one positive control.
 
 ## Offline regression
 
@@ -122,10 +126,10 @@ PY
    for `/_all_dbs` without redirects, stored credentials or TLS overrides.
    On the Mac run both requests.
 
-```bash
-curl -q --noproxy '*' -4sS --max-time 10 -o /dev/null -w '%{http_code}\n' "https://$sync_fqdn/_all_dbs"
-curl -q --noproxy '*' -6sS --max-time 10 -o /dev/null -w '%{http_code}\n' "https://$sync_fqdn/_all_dbs"
-```
+   ```bash
+   curl -q --noproxy '*' -4sS --max-time 10 -o /dev/null -w '%{http_code}\n' "https://$sync_fqdn/_all_dbs"
+   curl -q --noproxy '*' -6sS --max-time 10 -o /dev/null -w '%{http_code}\n' "https://$sync_fqdn/_all_dbs"
+   ```
 
 3. Close reused sessions. For every matrix row and port use a fresh
    connection to each literal address, such as `nc -vz -w 5 "$address" "$port"`

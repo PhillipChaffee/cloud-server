@@ -37,15 +37,18 @@ def manifest(root, *, downloaded, exclusive, selected=False):
         raise ValueError("download or sync ownership unresolved")
     result = {}
 
+    def check_local(path):
+        flags = getattr(path.lstat(), "st_flags", 0)
+        if flags & 0x40000000 or path.name.endswith(".icloud"):
+            raise ValueError("placeholder")
+        if path.is_symlink():
+            raise ValueError("link")
+
     def visit(directory):
         entries = list(directory.iterdir())
         check_names([entry.name for entry in entries])
         for entry in entries:
-            flags = getattr(entry.lstat(), "st_flags", 0)
-            if flags & 0x40000000 or entry.name.endswith(".icloud"):
-                raise ValueError("placeholder")
-            if entry.is_symlink():
-                raise ValueError("link")
+            check_local(entry)
             local_settings = directory == root and entry.name == ".obsidian"
             if selected and local_settings and entry.is_dir():
                 continue
@@ -60,7 +63,8 @@ def manifest(root, *, downloaded, exclusive, selected=False):
             else:
                 raise ValueError("special file")
 
-    if root.is_symlink() or not root.is_dir():
+    check_local(root)
+    if not root.is_dir():
         raise ValueError("invalid root")
     visit(root)
     if not result:
@@ -78,6 +82,7 @@ def compare(expected, actual, label):
 ```python
 import shutil
 import sys
+from unittest.mock import Mock
 
 work = Path(sys.argv[1])
 if not work.is_absolute() or work.is_symlink() or any(work.iterdir()):
@@ -116,6 +121,15 @@ shutil.copyfile(source / "photo.bin", copy / "photo.bin")
 for field in ready:
     reject(lambda: manifest(copy, **{**ready, field: False}),
            "download or sync ownership unresolved")
+dataless = Mock(spec=Path)
+dataless.name = "vault"
+dataless.is_symlink.return_value = False
+dataless.lstat.return_value.st_flags = 0x40000000
+reject(lambda: manifest(dataless, **ready), "placeholder")
+dataless.iterdir.assert_not_called()
+placeholder_root = work / ".vault.icloud"
+placeholder_root.mkdir()
+reject(lambda: manifest(placeholder_root, **ready), "placeholder")
 placeholder = copy / ".photo.bin.icloud"
 placeholder.touch()
 reject(lambda: manifest(copy, **ready), "placeholder")

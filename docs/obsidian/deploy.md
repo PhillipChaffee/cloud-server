@@ -14,15 +14,19 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
 2. Use a clean reviewed checkout. Run from its root with `umask 077`. Use
    absolute paths on encrypted storage outside Git and CI. Set `RUN` to a
    fresh 0700 directory and `STATE_FILE` to the stable private local state path.
+   Export `TF_DATA_DIR` as a separate, stable, absolute 0700 directory
+   outside Git on the same private storage. Reuse it for every Terraform
+   command and release check for this deployment. Unset `TF_WORKSPACE`.
    Supply `HCLOUD_TOKEN` only through the private operator environment.
    Unset `HCLOUD_ENDPOINT` and `HETZNER_ENDPOINT` before planning and applying.
-   These overrides are invisible in the plan. Clear debug logging and extra Terraform CLI
-   arguments. Use a token scoped to the dedicated vault project.
+   These overrides are invisible in the plan. Clear debug logging and
+   extra Terraform CLI arguments. Scope the token to the vault project.
 3. Precreate a build firewall with no rules or selectors. Verify no other
    selectors match. Keep it attached until each temporary server is gone.
    Place only `build.json` in `RUN`. Use decimal strings for `base_image_id`
    (verified Ubuntu 24.04 x86) and `build_firewall_id`, and the output of
-   `git rev-parse --short=12 HEAD` for `revision`. Verify Packer 1.16.3
+   `git rev-parse --short=12 HEAD` for `revision`. Require exactly 12
+   lowercase hexadecimal characters. Verify Packer 1.16.3
    and hcloud plugin 1.9.0. Run commands individually.
 
 ```bash
@@ -87,10 +91,17 @@ trusts this evidence. It cannot authenticate the token or reserve capacity.
 ## Review and apply
 
 Verify Terraform 1.16.2 and the locked hcloud provider 1.72.0. Run each
-command once and stop on error. Use the normal refreshed, untargeted plan.
+command once and stop on error. Immediately after initialization verify
+the workspace is exactly `default`.
 
 ```bash
 terraform -chdir=infra/obsidian init -reconfigure -backend-config="path=$STATE_FILE"
+terraform -chdir=infra/obsidian workspace show
+```
+
+**Stop** on any other result. Only then run a refreshed, untargeted plan.
+
+```bash
 terraform -chdir=infra/obsidian plan -var-file="$RUN/vault.tfvars.json" -out="$RUN/vault.plan"
 terraform -chdir=infra/obsidian show -json "$RUN/vault.plan" > "$RUN/plan.json"
 python3 tools/obsidian/release.py check "$RUN" create
@@ -100,7 +111,10 @@ terraform -chdir=infra/obsidian show "$RUN/vault.plan"
 Generate `plan.json` only with the shown command from the exact saved file in
 the same directory. The checker reads `vault.plan` for create and refresh,
 and `steady.plan` for steady. It checks the embedded configuration and lock
-against the reviewed checkout. Terraform JSON references alone cannot distinguish
+against the reviewed checkout, runs local Terraform 1.16.2 `show -json`
+on that binary and requires an exact match with the parsed `plan.json`.
+It validates the freshly rendered plan. A failed render or mismatch stops
+the release. Terraform JSON references alone cannot distinguish
 a direct firewall ID from arithmetic on that ID. Changes to `main.tf` require
 a fresh review of both resources and the firewall assignment before updating
 `MAIN_SHA256` in the checker. Reject any provisioners.
@@ -120,8 +134,15 @@ with `server_id` and `firewall_id` strings from verified outputs, `image_id`
 from the approved pin, `digest` from the receipt, sorted `initial_endpoints`
 from the plan variables and `user_data` from the server's planned values
 (the provider hash). Verify the actual IDs, effective firewall, both
-protections and seven rotating daily backups. Check `cloud-init status --wait`,
-successful `vault-bootstrap.service` and `/etc/vault/ready` at the console.
+protections and seven rotating daily backups.
+
+Before enrollment, verify the server ID and use the owner's protected
+Hetzner Console password reset for temporary root access via VNC. Disable
+recording and keep the password private. Check `cloud-init status --wait`,
+successful `vault-bootstrap.service` and `/etc/vault/ready` without opening
+SSH or enrolling. Even on failure run `passwd -l root` and confirm locked
+status with `passwd -S root` before logging out. Stop on any failure.
+
 Archive the creation JSON before reusing its path. Refresh inventory including
 the release record. Require exit code **0** from the follow-up plan.
 

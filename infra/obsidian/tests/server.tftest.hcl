@@ -69,9 +69,21 @@ run "protect_root_disk" {
   }
 }
 
+run "short_revision" {
+  command = plan
+  variables { revision = "aabbccddeef" }
+  expect_failures = [var.revision]
+}
+
+run "long_revision" {
+  command = plan
+  variables { revision = "aabbccddeeff0" }
+  expect_failures = [var.revision]
+}
+
 run "wrong_revision" {
   command = plan
-  variables { revision = "fffffff" }
+  variables { revision = "ffffffffffff" }
   expect_failures = [data.hcloud_image.release]
 }
 

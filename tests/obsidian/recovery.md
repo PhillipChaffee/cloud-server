@@ -30,7 +30,8 @@ from tarfile import open as archive
 from tempfile import TemporaryDirectory
 
 book = Path("docs/obsidian/recovery.md").read_text()
-command = next(line for line in book.splitlines() if line.startswith("tar -C "))
+command = next(line.strip() for line in book.splitlines()
+               if line.lstrip().startswith("tar -C "))
 with TemporaryDirectory(dir="/private/tmp") as tmp:
     root = Path(tmp)
     link = root / "opt/couchdb/data"

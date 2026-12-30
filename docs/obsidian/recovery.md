@@ -109,10 +109,12 @@ and disk size. Preserve the original and clients. Never rebuild in place.
    image with the same size and location, reviewed first-boot inputs,
    approved Mac key and both [deployment filters](deploy.md). Use
    separately approved temporary resources outside production state.
-   Verify bootstrap and fresh identities before enrollment. Match
+   Use the [temporary root console procedure](deploy.md) for bootstrap
+   and fresh identity checks before enrollment. Match
    Ubuntu 24.04 amd64, Linux Tailscale 1.106.6, CouchDB `3.5.4.2~noble`
-   and actual source patch level and hashes. Stop the database and
-   bridge as above. Power off both guests, attach the isolated link and
+   and actual source patch level and hashes. At VNC stop the database and
+   bridge as above and relock root before logout, even on failure.
+   Power off both guests, attach the isolated link and
    remove receiver public connectivity before either ISO starts again.
    Recheck both verified ISO boot targets, start with interfaces down
    and remount the identified source read-only. Recheck offline masks.
@@ -143,12 +145,12 @@ and disk size. Preserve the original and clients. Never rebuild in place.
    Use Bash in the trusted ISO and compare the canonical mount path
    against the verified disk identity before streaming.
 
-```bash
-[[ ${source_root:-} == /* && $source_root != / ]] || exit 1
-[[ $(realpath -e -- "$source_root/var/lib/couchdb") == "$source_root/var/lib/couchdb" ]] || exit 1
-mountpoint -q -- "$source_root" || exit 1
-tar -C "$source_root/var/lib/couchdb" -cf - .
-```
+   ```bash
+   [[ ${source_root:-} == /* && $source_root != / ]] || exit 1
+   [[ $(realpath -e -- "$source_root/var/lib/couchdb") == "$source_root/var/lib/couchdb" ]] || exit 1
+   mountpoint -q -- "$source_root" || exit 1
+   tar -C "$source_root/var/lib/couchdb" -cf - .
+   ```
 
 5. Stream over pinned SSH to private staging on the receiver. Check
    both exit statuses. Reject unsafe paths, links, devices and unexpected
@@ -167,10 +169,14 @@ tar -C "$source_root/var/lib/couchdb" -cf - .
 
 ## Verify before Fetch
 
-1. Boot the clean guest without enrolling. Keep Serve off. At the protected
-   console verify guard, database isolation and readiness. Use the
-   [local account procedure](enrollment.md) with a private terminal and
-   authenticated in-memory checks inside the database namespace. Require
+1. Boot the clean guest without enrolling. Keep SSH and Serve off. Verify
+   the receiver ID and use the owner's protected Hetzner Console password
+   reset for temporary root access over VNC. Keep passwords private.
+   Disable recording, tracing, clipboard history and input logging.
+   In this interactive root Bash session verify guard, database isolation
+   and readiness. Define [`vault_members`](enrollment.md#local-account-commands)
+   here, omitting `sudo -n` as root. Use hidden prompts and authenticated
+   in-memory checks inside the database namespace. Require
    only the fresh maintenance administrator, no bootstrap account, no
    unexpected users, databases or replication jobs and fresh cookie
    signing material. Verify exact trial roster and `_security` with
@@ -188,7 +194,9 @@ tar -C "$source_root/var/lib/couchdb" -cf - .
    with only `mac` and a fresh unique password. Recheck old password and
    cookie denial after name reuse and restart, including any retained
    source sessions. Keep phones denied. If credentials or evidence are
-   missing, stop with access closed.
+   missing, stop with access closed. Before leaving VNC, even on failure,
+   run `passwd -l root` and verify locked status with `passwd -S root`.
+   Log out before starting separate access commissioning.
 3. Follow [access commissioning](access.md) with a dedicated recovery
    tag and unique neutral name. Adapt tests, tag ownership, enrollment
    and grants to that tag, check overlaps and preserve production grants.

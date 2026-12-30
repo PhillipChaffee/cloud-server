@@ -29,8 +29,8 @@ variable "revision" {
   type     = string
   nullable = false
   validation {
-    condition     = can(regex("^[0-9a-f]{7,40}$", var.revision))
-    error_message = "Pin a lowercase Git revision."
+    condition     = can(regex("^[0-9a-f]{12}$", var.revision))
+    error_message = "Pin a 12-character lowercase hexadecimal Git revision."
   }
 }
 
