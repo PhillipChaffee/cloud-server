@@ -50,13 +50,13 @@ def request(method, path, auth=None, body=None):
         connection.close()
 
 
-def identity(auth, admin=False, creating=False):
+def identity(auth, admin=False, creating=False, expected=None):
     for _ in range(20 if creating else 1):
         status, data, _ = request("GET", "/_session", auth)
         if status != 401 or not creating:
             break
         time.sleep(0.25)
-    require(status == 200 and data["userCtx"]["name"] == auth[0])
+    require(status == 200 and data["userCtx"]["name"] == (expected or auth[0]))
     roles = data["userCtx"]["roles"]
     require("_admin" in roles if admin else roles == [])
 
@@ -95,19 +95,28 @@ def prior_session(path, auth, admin=False):
                                    {"name": auth[0], "password": auth[1]})
     require(status == 200 and data["name"] == auth[0])
     require(cookie and cookie.startswith("AuthSession=") and cookie != "AuthSession=")
-    confirm_access(path, cookie)
+    identity(cookie, admin, expected=auth[0])
+    if not admin:
+        confirm_access(path, cookie)
     return cookie
 
 
 def prove_denied(path, auth, cookie):
     for credential in (auth, cookie):
         for _ in range(20):
-            status = request("GET", path, credential)[0]
-            if status in DENIED:
-                break
-            require(status == 200)
+            status, data, _ = request("GET", "/_session", credential)
+            require(status in DENIED or status == 200)
+            if status in DENIED or (data["userCtx"]["name"] is None
+                                    and data["userCtx"]["roles"] == []):
+                if path is None:
+                    break
+                access = request("GET", path, credential)[0]
+                if access in DENIED:
+                    break
+                require(access == 200)
             time.sleep(0.25)
-        require(status in DENIED)
+        else:
+            raise ValueError("revocation incomplete")
 
 
 def revoke(path, maintenance, allowed, auth):
@@ -143,7 +152,9 @@ def temporary_admin(path, action, maintenance, auth):
         cookie = prior_session(path, auth, admin=True)
         require(request("DELETE", endpoint, maintenance)[0] == 200)
         require(request("GET", endpoint, maintenance)[0] == 404)
-        prove_denied(path, auth, cookie)
+        status = request("GET", path, maintenance)[0]
+        require(status in (200, 404))
+        prove_denied(path if status == 200 else None, auth, cookie)
 
 
 def manage(database, action, maintenance, passwords):

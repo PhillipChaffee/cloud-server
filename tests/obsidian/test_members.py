@@ -8,7 +8,8 @@ spec = importlib.util.spec_from_file_location(
     "members", Path(__file__).resolve().parents[2] / "ops/obsidian/db/members.py"
 )
 members = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(members)
+with patch("sys.dont_write_bytecode", True):
+    spec.loader.exec_module(members)
 security = members.security
 
 
@@ -22,6 +23,7 @@ class Membership(unittest.TestCase):
         self.policy = {}
         self.leak = False
         self.session = None
+        self.stale = None
         self.passwords = {"trial_mac": "a" * 32, "trial_ios": "b" * 32}
         self.documents = {}
         self.admin = ("maintenance", "x")
@@ -58,13 +60,19 @@ class Membership(unittest.TestCase):
                 return 200, "", None
             return (200, "", None) if name in self.admins else (404, {}, None)
         if path == "/_session":
+            if isinstance(auth, str):
+                name = auth.split("=")[1]
+                if name in self.admins or name in self.users or self.stale == "cookie":
+                    roles = ["_admin"] if name.endswith("_bootstrap") else []
+                    return 200, {"userCtx": {"name": name, "roles": roles}}, None
+                return 200, {"userCtx": {"name": None, "roles": []}}, None
             name, password = auth
             if name == "trial_bootstrap" and self.delay_bootstrap:
                 self.delay_bootstrap = False
                 return 401, {}, None
             if self.admins.get(name) == password:
                 roles = ["_admin"]
-            elif self.users.get(name, {}).get("password") == password:
+            elif self.users.get(name, {}).get("password") == password or self.stale == "password":
                 roles = []
             else:
                 return 401, {}, None
@@ -216,3 +224,28 @@ class Membership(unittest.TestCase):
             self.assertEqual(headers["Cookie"], cookie)
             self.assertNotIn("Authorization", headers)
             self.assertEqual(client.close.call_count, 2)
+
+    def test_revoke_rejects_still_authenticated_cookie(self):
+        self.run_action("apply")
+        self.stale = "cookie"
+        with patch.object(members.time, "sleep"), self.assertRaises(ValueError):
+            self.run_action("revoke", {"trial_ios": "b" * 32})
+        self.assertNotIn("trial_ios", self.users)
+
+    def test_retire_rejects_still_authenticated_password(self):
+        self.exists = False
+        temporary = {"trial_bootstrap": "c" * 32}
+        self.run_action("bootstrap", temporary)
+        self.stale = "password"
+        with patch.object(members.time, "sleep"), self.assertRaises(ValueError):
+            self.run_action("retire", temporary)
+        self.assertNotIn("trial_bootstrap", self.admins)
+
+    def test_retire_after_failed_recreation(self):
+        self.exists = False
+        temporary = {"trial_bootstrap": "c" * 32}
+        self.run_action("bootstrap", temporary)
+        self.exists = False
+        self.run_action("retire", temporary)
+        self.assertNotIn("trial_bootstrap", self.admins)
+        self.assertFalse(self.exists)

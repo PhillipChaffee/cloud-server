@@ -36,8 +36,11 @@ encryption and for each invitation.
 Require exit zero and `Membership checks passed.` after each operation.
 On failure pause clients, stop Serve and keep phone access closed. Changes
 can be partial. Inspect account presence and membership locally without
-printing secrets. Retire any outstanding temporary administrator before
-resuming. Escalate unresolved failures to the owner with the service closed.
+printing secrets. Run `vault_members vault_trial retire` for any outstanding
+trial administrator even if a wizard failure left the database missing.
+Use `vault_main` instead for a main administrator. Retirement verifies
+the administrator cookie independently and never recreates a database.
+Escalate unresolved failures to the owner with the service closed.
 Never retry by dropping a database or resetting a client.
 
 ## Mac only
@@ -71,7 +74,8 @@ Never retry by dropping a database or resetting a client.
 5. Replace the Mac login with `trial_mac`, reconnect and prove ordinary
    replication. Run `vault_members vault_trial retire` with the original
    temporary password. It opens a session, removes the administrator,
-   checks absence and requires denial of both password and prior cookie.
+   checks absence and verifies that both password and prior cookie lose
+   their session identity and database access.
    Run `vault_members vault_trial verify` with the same roster and member
    passwords. Require fresh member sync and the
    [pre-phone checks](../../tests/obsidian/devices.md). Clear temporary
@@ -109,9 +113,10 @@ approved replacement admin path. Never grant a phone SSH.
 Run `vault_members vault_trial revoke`, enter one device such as `ios`
 and the stored current password. It establishes a prior session, removes
 membership, verifies the new policy, deletes the user and requires denial
-of both the password and that cookie. With no members the only allowed
-member role is `_admin`. Verify the remaining roster with `verify` if
-nonempty. Keep access closed on failure. If a password is unavailable,
+of both the password and that cookie. Both must fail authentication or
+show only an anonymous identity at `/_session` and lose database access.
+With no members the only allowed member role is `_admin`. Verify the
+remaining roster with `verify` if nonempty. Keep access closed on failure. If a password is unavailable,
 isolate the node and service until the owner can complete local recovery.
 
 Existing copies and keys remain readable. For planned replacement use
