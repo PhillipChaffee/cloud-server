@@ -46,32 +46,24 @@ variable "run_id" {
 locals {
   # Match transport exclusions for local, tailnet, multicast and reserved IPv4.
   excluded_hosts = "^(0|127|169[.]254|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|22[4-9]|2[3-5][0-9])[.]"
+  valid_destinations = {
+    for name, groups in { initial_endpoints = var.initial_endpoints, egress = var.egress } :
+    name => try(alltrue([for hosts in groups :
+      length(hosts) > 0 && alltrue([for prefix in hosts :
+        cidrnetmask(prefix) == "255.255.255.255" && "${cidrhost(prefix, 0)}/32" == prefix && !can(regex(local.excluded_hosts, prefix))
+      ])
+    ]), false)
+  }
 }
 
 variable "initial_endpoints" {
   type     = object({ https = set(string), dns = set(string), ntp = set(string) })
   nullable = false
-  validation {
-    condition = try(alltrue([for hosts in var.initial_endpoints :
-      length(hosts) > 0 && alltrue([for prefix in hosts :
-        cidrnetmask(prefix) == "255.255.255.255" && "${cidrhost(prefix, 0)}/32" == prefix && !can(regex(local.excluded_hosts, prefix))
-      ])
-    ]), false)
-    error_message = "Each list requires nonempty canonical IPv4 /32 destinations allowed by the guest."
-  }
 }
 
 variable "egress" {
   type     = object({ https = set(string), dns = set(string), ntp = set(string) })
   nullable = false
-  validation {
-    condition = try(alltrue([for hosts in var.egress :
-      length(hosts) > 0 && alltrue([for prefix in hosts :
-        cidrnetmask(prefix) == "255.255.255.255" && "${cidrhost(prefix, 0)}/32" == prefix && !can(regex(local.excluded_hosts, prefix))
-      ])
-    ]), false)
-    error_message = "Each list requires nonempty canonical IPv4 /32 destinations allowed by the guest."
-  }
   validation {
     condition     = try(length(var.egress.https) + 2 * length(var.egress.dns) + length(var.egress.ntp) <= 500, false)
     error_message = "Maximum 500 effective firewall destinations including both DNS protocols."

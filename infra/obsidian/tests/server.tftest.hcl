@@ -122,31 +122,31 @@ run "extra_key" {
 run "empty_dns" {
   command = plan
   variables { egress = { https = ["192.0.2.2/32"], dns = [], ntp = ["192.0.2.4/32"] } }
-  expect_failures = [var.egress]
+  expect_failures = [hcloud_firewall.sync]
 }
 
 run "broad_boot" {
   command = plan
   variables { initial_endpoints = { https = ["192.0.2.0/24"], dns = ["192.0.2.3/32"], ntp = ["192.0.2.4/32"] } }
-  expect_failures = [var.initial_endpoints]
+  expect_failures = [hcloud_server.sync]
 }
 
 run "broad_firewall" {
   command = plan
   variables { egress = { https = ["0.0.0.0/0"], dns = ["192.0.2.3/32"], ntp = ["192.0.2.4/32"] } }
-  expect_failures = [var.egress]
+  expect_failures = [hcloud_firewall.sync]
 }
 
 run "reject_tailnet" {
   command = plan
   variables { egress = { https = ["100.64.0.1/32"], dns = ["192.0.2.3/32"], ntp = ["192.0.2.4/32"] } }
-  expect_failures = [var.egress]
+  expect_failures = [hcloud_firewall.sync]
 }
 
 run "reject_ipv6" {
   command = plan
   variables { initial_endpoints = { https = ["2001:db8::/32"], dns = ["192.0.2.3/32"], ntp = ["192.0.2.4/32"] } }
-  expect_failures = [var.initial_endpoints]
+  expect_failures = [hcloud_server.sync]
 }
 
 run "count_dns_twice" {

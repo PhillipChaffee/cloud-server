@@ -64,6 +64,10 @@ resource "hcloud_firewall" "sync" {
   }
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition     = local.valid_destinations.egress
+      error_message = "Each egress list requires nonempty canonical IPv4 /32 destinations allowed by the guest."
+    }
   }
 }
 
@@ -86,6 +90,10 @@ resource "hcloud_server" "sync" {
 
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition     = local.valid_destinations.initial_endpoints
+      error_message = "Each initial_endpoints list requires nonempty canonical IPv4 /32 destinations allowed by the guest."
+    }
     precondition {
       condition     = floor(length(replace(base64encode(local.first_boot), "=", "")) * 3 / 4) <= 32768
       error_message = "First-boot user data exceeds 32,768 bytes."
