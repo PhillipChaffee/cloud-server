@@ -1,0 +1,35 @@
+{
+  "tagOwners": {"tag:vault": ["owner@example.com"]},
+  "hosts": {
+    "mac": "100.86.10.1",
+    "mac6": "fd7a:115c:a1e0::101",
+    "ios": "100.86.10.2",
+    "ios6": "fd7a:115c:a1e0::102",
+    "android": "100.86.10.3",
+    "android6": "fd7a:115c:a1e0::103",
+    "peer": "100.86.10.4",
+    "peer6": "fd7a:115c:a1e0::104",
+    "ai": "100.86.10.5",
+    "ai6": "fd7a:115c:a1e0::105",
+    "service": "100.86.10.6",
+    "service6": "fd7a:115c:a1e0::106"
+  },
+  "grants": [
+    {"src": ["mac", "mac6"], "dst": ["tag:vault"], "ip": ["tcp:22", "tcp:443"]},
+    {"src": ["peer"], "dst": ["service"], "ip": ["tcp:443"]},
+    {"src": ["peer6"], "dst": ["service6"], "ip": ["tcp:443"]}
+  ],
+  "tests": [
+    {"src": "mac", "proto": "tcp", "accept": ["tag:vault:22", "tag:vault:443"], "deny": ["tag:vault:5984", "tag:vault:15984"]},
+    {"src": "mac6", "proto": "tcp", "accept": ["tag:vault:22", "tag:vault:443"], "deny": ["tag:vault:5984", "tag:vault:15984"]},
+    {"src": "ios", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "ios6", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "android", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "android6", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "peer", "proto": "tcp", "accept": ["service:443"], "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "peer6", "proto": "tcp", "accept": ["service6:443"], "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "ai", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "ai6", "proto": "tcp", "deny": ["tag:vault:22", "tag:vault:443", "tag:vault:5984", "tag:vault:15984"]},
+    {"src": "tag:vault", "proto": "tcp", "deny": ["ai:22", "ai:443", "ai:5984", "ai:15984", "ai6:22", "ai6:443", "ai6:5984", "ai6:15984"]}
+  ]
+}
