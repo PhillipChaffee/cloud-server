@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -I
+"""Provision the private CouchDB instance on a guarded guest."""
+import os
+from pathlib import Path
+import pwd
+import secrets
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+
+HERE = Path(__file__).resolve().parent
+
+
+def install(path, text, mode=0o644, uid=0, gid=0):
+    with NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as stream:
+        stream.write(text)
+        stream.flush()
+        os.chown(stream.name, uid, gid)
+        os.chmod(stream.name, mode)
+    os.replace(stream.name, path)
+
+
+def prepare(root, gid, uid):
+    private = root / "etc/vault/db"
+    private.mkdir(mode=0o700, parents=True, exist_ok=True)
+    couch = root / "opt/couchdb"
+    etc = couch / "etc"
+    password = private / "maintenance"
+    admin = etc / "local.d/99-admins.ini"
+    cookie = couch / ".erlang.cookie"
+    initialized = private / "initialized"
+    if initialized.exists():
+        if not all(file.is_file() for file in (password, cookie, admin)):
+            raise ValueError("incomplete database identity")
+    else:
+        if not password.exists():
+            install(password, secrets.token_hex(32) + "\n", 0o600)
+        install(cookie, secrets.token_hex(32) + "\n", 0o400, uid, gid)
+        install(admin, "[admins]\nmaintenance = " + password.read_text(), 0o600, uid, gid)
+        initialized.touch(mode=0o600)
+    args = etc / "vm.args"
+    lines = [line for line in args.read_text().splitlines()
+             if not line.lstrip().startswith(("-setcookie", "-name", "-kernel inet_dist_use_interface"))]
+    lines += ["-name couchdb@127.0.0.1", "-kernel inet_dist_use_interface {127,0,0,1}"]
+    install(args, "\n".join(lines) + "\n", 0o640, 0, gid)
+    install(etc / "local.ini", (HERE / "local.ini").read_text(), 0o640, 0, gid)
+
+
+def main():
+    if os.geteuid() or HERE != Path("/opt/vault/db"):
+        sys.exit("installed guest only")
+    account = pwd.getpwnam("couchdb")
+    prepare(Path("/"), account.pw_gid, account.pw_uid)
+    system = Path("/etc/systemd/system")
+    drop = system / "couchdb.service.d"
+    drop.mkdir(exist_ok=True)
+    install(drop / "isolation.conf", (HERE / "isolation.conf").read_text())
+    for name in ("bridge.socket", "bridge.service"):
+        install(system / name, (HERE / name).read_text())
+    subprocess.check_call(["systemctl", "unmask", "couchdb.service"])
+    subprocess.check_call(["systemctl", "daemon-reload"])
+    subprocess.check_call(["systemctl", "enable", "--now", "couchdb.service", "bridge.socket"])
+
+
+if __name__ == "__main__":
+    main()

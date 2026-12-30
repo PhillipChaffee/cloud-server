@@ -1,0 +1,18 @@
+[Unit]
+Description=Vault HTTP bridge
+Requires=couchdb.service bridge.socket
+After=couchdb.service bridge.socket
+PartOf=couchdb.service
+JoinsNamespaceOf=couchdb.service
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/vault/db/check-namespace bridge
+PrivateNetwork=yes
+PrivateTmp=yes
+TemporaryFileSystem=/run:ro
+BindReadOnlyPaths=/run/vault-host-net /run/couchdb
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
