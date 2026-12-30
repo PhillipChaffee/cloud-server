@@ -16,6 +16,10 @@ from tools.obsidian.bake import matches, prepare, wait, ROOT
 
 class Receipt(unittest.TestCase):
     def setUp(self):
+        # No malformed receipt or failed assertion should reach the operator's CLI.
+        offline = patch("subprocess.check_output", side_effect=AssertionError("unexpected CLI call"))
+        offline.start()
+        self.addCleanup(offline.stop)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
@@ -84,7 +88,9 @@ class Receipt(unittest.TestCase):
             json.dumps(builder), b"", json.dumps(builder | dict(status="off"))
         ]) as call:
             wait(self.run_dir, "52")
-        self.assertIn("--wait", call.call_args_list[1].args[0])
+        shutdown = call.call_args_list[1]
+        self.assertEqual(shutdown.args[0], ["hcloud", "server", "shutdown", "--wait", "--wait-timeout", "20s", "52"])
+        self.assertEqual(shutdown.kwargs["timeout"], 25)
         self.assertTrue((self.run_dir / "receipt.accepted").exists())
 
     def test_invalid(self):
