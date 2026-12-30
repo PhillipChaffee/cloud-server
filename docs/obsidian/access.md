@@ -95,12 +95,18 @@ sudo tailscale serve status
 Verify the activated bridge shares CouchDB's network namespace and differs
 from the host after the first request. Complete the Mac-only live matrix
 and reboot checks. Stop Serve with `sudo tailscale serve --https=443 off`
-if publication is unsafe. For sync obtain separate approval, rebase the
+if publication is unsafe. After Mac-only acceptance, hand the verified
+`sync_fqdn` privately to the Mac for [initial enrollment](enrollment.md).
+Keep both phones denied until the Mac syncs as a member and the temporary
+administrator is removed and proved denied, including its prior session.
+
+Only then obtain separate approval for phone sync, rebase the
 second draft on current policy, rerun both unsaved validations, then save
 and verify the sync policy and repeat all checks. On failure remove the
 phone grant, restore Mac-only tests, terminate existing connections and
-verify again. Release `sync_fqdn` privately only after acceptance. Use the
-exact verified DNS name without trailing dot, scheme, path or port.
+verify again. Release `sync_fqdn` privately to phones only after sync
+acceptance. Use the exact verified DNS name without trailing dot, scheme,
+path or port.
 
 ## Maintain relay and certificate access
 
