@@ -1,12 +1,18 @@
 #!/usr/bin/python3 -I
 """Provision the private CouchDB instance on a guarded guest."""
+import base64
+import http.client
+import json
 import os
 from pathlib import Path
 import pwd
 import secrets
+import signal
+import socket
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+import time
 
 HERE = Path(__file__).resolve().parent
 
@@ -46,6 +52,39 @@ def prepare(root, gid, uid):
     install(etc / "local.ini", (HERE / "local.ini").read_text(), 0o640, 0, gid)
 
 
+def authenticated(root):
+    password = (root / "etc/vault/db/maintenance").read_bytes().strip()
+    auth = "Basic " + base64.b64encode(b"maintenance:" + password).decode()
+    connection = http.client.HTTPConnection("127.0.0.1", 5984, timeout=1)
+    try:
+        connection.request("GET", "/_session", headers={"Authorization": auth})
+        response = connection.getresponse()
+        if response.status != 200:
+            return False
+        user = json.loads(response.read())["userCtx"]
+        return user["name"] == "maintenance" and "_admin" in user["roles"]
+    finally:
+        connection.close()
+
+
+def wait_ready(root):
+    own = os.readlink(root / "proc/self/ns/net")
+    host = (root / "run/vault-host-net").read_text()
+    if not host or own == host or [name for _, name in socket.if_nameindex()] != ["lo"]:
+        raise ValueError("expected isolated loopback")
+    marker = root / "run/couchdb/network"
+    for _ in range(40):
+        if marker.read_text() != own:
+            raise ValueError("wrong CouchDB namespace")
+        try:
+            if authenticated(root):
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.4)
+    raise TimeoutError("CouchDB maintenance account unavailable")
+
+
 def main():
     if os.geteuid() or HERE != Path("/opt/vault/db"):
         sys.exit("installed guest only")
@@ -60,6 +99,18 @@ def main():
     subprocess.check_call(["systemctl", "unmask", "couchdb.service"])
     subprocess.check_call(["systemctl", "daemon-reload"])
     subprocess.check_call(["systemctl", "enable", "--now", "couchdb.service", "bridge.socket"])
+
+    # Bound even a stalled HTTP response. Only this final check enters the namespace.
+    signal.alarm(20)
+    while not Path("/run/couchdb/network").exists():
+        time.sleep(0.1)
+    pid = int(subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value", "couchdb.service"]))
+    if pid <= 1:
+        sys.exit("CouchDB is not running")
+    with open(f"/proc/{pid}/ns/net", "rb") as namespace:
+        os.setns(namespace.fileno(), os.CLONE_NEWNET)
+    wait_ready(Path("/"))
+    signal.alarm(0)
 
 
 if __name__ == "__main__":

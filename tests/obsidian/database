@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ASSETS = Path("/opt/vault/db")
 ORIGINS = ["app://obsidian.md", "capacitor://localhost", "http://localhost"]
@@ -61,9 +61,54 @@ def startup(launch):
                     raise AssertionError("missing host namespace accepted")
 
 
+def readiness(wait):
+    session = Mock(status=200)
+    session.read.return_value = b'{"userCtx":{"name":"maintenance","roles":["_admin"]}}'
+    with tempfile.TemporaryDirectory() as directory, patch("time.sleep"), \
+            patch("http.client.HTTPConnection") as http_client, \
+            patch("socket.if_nameindex", return_value=[(1, "lo")]), \
+            patch("os.readlink", return_value="private"):
+        root = Path(directory)
+        (root / "run/couchdb").mkdir(parents=True)
+        (root / "etc/vault/db").mkdir(parents=True)
+        (root / "etc/vault/db/maintenance").write_text("synthetic")
+        (root / "run/couchdb/network").write_text("private")
+        host = root / "run/vault-host-net"
+        host.write_text("host")
+        response = http_client.return_value.getresponse
+        anonymous = Mock(status=200)
+        anonymous.read.return_value = b'{"userCtx":{"name":null,"roles":[]}}'
+        response.side_effect = [ConnectionRefusedError(), Mock(status=401), anonymous, session]
+        wait(root)
+        assert response.call_count == 4
+        auth = http_client.return_value.request.call_args.kwargs["headers"]["Authorization"]
+        assert base64.b64decode(auth.split()[1]) == b"maintenance:synthetic"
+        response.side_effect = None
+        response.return_value = Mock(status=401)
+        try:
+            wait(root)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("persistent authentication failure accepted")
+        for namespace in ("host", "other"):
+            (root / "run/couchdb/network").write_text(namespace)
+            http_client.reset_mock()
+            with patch("os.readlink", return_value="host" if namespace == "host" else "private"):
+                try:
+                    wait(root)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("wrong namespace accepted")
+            http_client.assert_not_called()
+
+
 def fixtures():
     here = Path(__file__).resolve().parents[2] / "ops/obsidian/db"
-    prepare = runpy.run_path(str(here / "configure"))["prepare"]
+    config_script = runpy.run_path(str(here / "configure"))
+    readiness(config_script["wait_ready"])
+    prepare = config_script["prepare"]
     verify = runpy.run_path(str(here / "check-namespace"))["verify"]
     startup(runpy.run_path(str(here / "check-namespace"))["launch"])
     isolation = (here / "isolation.conf").read_text().splitlines()
@@ -141,13 +186,15 @@ def through_bridge():
     auth = "Basic " + base64.b64encode(b"maintenance:" + password).decode()
     for attempt in range(30):
         try:
-            if request("GET", {})[0] == 401:
+            anonymous = request("GET", {})[0]
+            assert anonymous == 401, ("anonymous", anonymous)
+            if request("GET", {"Authorization": auth})[0] == 200:
                 break
         except (OSError, http.client.HTTPException):
             pass
         time.sleep(0.3)
     else:
-        raise AssertionError("bridge did not return 401")
+        raise AssertionError("bridge did not authenticate maintenance")
     for origin in [*ORIGINS, "https://unknown.invalid"]:
         for method in ("OPTIONS", "GET"):
             headers = {"Origin": origin}
