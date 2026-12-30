@@ -15,7 +15,8 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    absolute paths on encrypted storage outside Git and CI. Set `RUN` to a
    fresh 0700 directory and `STATE_FILE` to the stable private local state path.
    Supply `HCLOUD_TOKEN` only through the private operator environment.
-   Clear provider endpoint overrides, debug logging and extra Terraform CLI
+   Unset `HCLOUD_ENDPOINT` and `HETZNER_ENDPOINT` before planning and applying.
+   These overrides are invisible in the plan. Clear debug logging and extra Terraform CLI
    arguments. Use a token scoped to the dedicated vault project.
 3. Precreate a build firewall with no rules or selectors. Verify no other
    selectors match. Keep it attached until each temporary server is gone.
@@ -95,6 +96,14 @@ terraform -chdir=infra/obsidian show -json "$RUN/vault.plan" > "$RUN/plan.json"
 python3 tools/obsidian/release.py check "$RUN" create
 terraform -chdir=infra/obsidian show "$RUN/vault.plan"
 ```
+
+Generate `plan.json` only with the shown command from the exact saved file in
+the same directory. The checker reads `vault.plan` for create and refresh,
+and `steady.plan` for steady. It checks the embedded configuration and lock
+against the reviewed checkout. Terraform JSON references alone cannot distinguish
+a direct firewall ID from arithmetic on that ID. Changes to `main.tf` require
+a fresh review of both resources and the firewall assignment before updating
+`MAIN_SHA256` in the checker. Reject any provisioners.
 
 Verify exactly two creates, the inline firewall reference, no public ingress,
 the four restricted egress rules and both server protections. Review the

@@ -7,11 +7,15 @@ import json
 from pathlib import Path
 import re
 import sys
+import zipfile
+import zlib
 
 SERVER = "hcloud_server.sync"
 FIREWALL = "hcloud_firewall.sync"
 PROVIDER = "registry.terraform.io/hetznercloud/hcloud"
 TEMPLATE = Path(__file__).resolve().parents[2] / "infra/obsidian/first-boot.yaml.tftpl"
+# Re-review the direct firewall ID assignment and both resource bodies before repinning.
+MAIN_SHA256 = "8eda3b797fbeec1013c89e36e3c474dfdb3fcbdd16ee2294b3f4235596ee06d3"
 PORTS = {("tcp", "443"): "https", ("tcp", "53"): "dns",
          ("udp", "53"): "dns", ("udp", "123"): "ntp"}
 
@@ -128,6 +132,26 @@ def indexed(resources):
     return unique([(r["address"], r) for r in resources])
 
 
+def check_archive(path):
+    # Terraform JSON lists references but omits operations on those references.
+    root = TEMPLATE.parent
+    names = {"main.tf", "variables.tf", "versions.tf", "outputs.tf"}
+    require({p.name for p in root.iterdir() if p.name.endswith((".tf", ".tf.json"))} == names)
+    expected = {"tfconfig/m-/" + name: (root / name).read_bytes() for name in names}
+    expected[".terraform.lock.hcl"] = (root / ".terraform.lock.hcl").read_bytes()
+    require(hashlib.sha256(expected["tfconfig/m-/main.tf"]).hexdigest() == MAIN_SHA256)
+    with zipfile.ZipFile(path) as saved:
+        members = unique([(item.filename, item) for item in saved.infolist()])
+        require(members.keys() == expected.keys() | {"tfconfig/modules.json", "tfplan", "tfstate", "tfstate-prev"})
+        require(all(item.orig_filename == item.filename and item.compress_type in (0, 8)
+                    for item in members.values()))
+        require(sum(item.file_size for item in members.values()) <= 64 * 1024 * 1024)
+        require(saved.testzip() is None and members["tfplan"].file_size > 0)
+        modules = json.loads(saved.read("tfconfig/modules.json"), object_pairs_hook=unique)
+        require(modules == [{"Key": "", "Dir": "."}])
+        require(all(saved.read(name) == content for name, content in expected.items()))
+
+
 def check_plan(plan, mode, values):
     fresh(plan["timestamp"])
     require(plan["terraform_version"] == "1.16.2" and plan["format_version"] == "1.2")
@@ -141,7 +165,10 @@ def check_plan(plan, mode, values):
     provider = config["provider_config"]["hcloud"]
     require(provider["full_name"] == PROVIDER and provider["version_constraint"] == "1.72.0"
             and not provider.get("expressions"))
-    server = indexed(config["root_module"]["resources"])[SERVER]
+    configured = indexed(config["root_module"]["resources"])
+    for address in (SERVER, FIREWALL):
+        require(not configured[address].get("provisioners"))
+    server = configured[SERVER]
     require(server["expressions"]["firewall_ids"] == {"references": [FIREWALL + ".id", FIREWALL]})
     prior = plan["prior_state"]["values"]["root_module"]
     planned = plan["planned_values"]["root_module"]
@@ -188,6 +215,7 @@ def check(directory, mode):
     def read(name):
         return json.loads((directory / (name + ".json")).read_text(), object_pairs_hook=unique)
 
+    check_archive(directory / ("steady.plan" if mode == "steady" else "vault.plan"))
     values, inv = read("vault.tfvars"), read("inventory")
     validate_inputs(values)
     data, server, change = check_plan(read("plan"), mode, values)
@@ -237,5 +265,6 @@ if __name__ == "__main__":
         _, command, path, mode = sys.argv
         require(command == "check")
         check(Path(path), mode)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError,
+            RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
         sys.exit("release rejected")

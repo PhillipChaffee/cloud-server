@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 from tools.obsidian.release import permitted
 
@@ -78,7 +79,8 @@ def fixture(mode):
                                                  after_unknown=unknown)))
     refs = dict(references=[FIREWALL + ".id", FIREWALL])
     config = dict(provider_config=dict(hcloud=dict(full_name=PROVIDER, version_constraint="1.72.0")),
-                  root_module=dict(resources=[dict(address=SERVER, expressions=dict(firewall_ids=refs))]))
+                  root_module=dict(resources=[dict(address=SERVER, expressions=dict(firewall_ids=refs)),
+                                              dict(address=FIREWALL)]))
     plan = dict(timestamp=inv["captured_at"], terraform_version="1.16.2", format_version="1.2", complete=True, errored=False,
                 applyable=mode != "steady", checks=[dict(status="pass")], configuration=config,
                 variables={k: dict(value=v) for k, v in inputs.items()},
@@ -87,16 +89,32 @@ def fixture(mode):
     return dict(manifest=manifest, inventory=inv, plan=plan, **{"vault.tfvars": inputs})
 
 
+def archive():
+    root = Path("infra/obsidian")
+    files = {"tfconfig/m-/" + p.name: p.read_bytes() for p in root.glob("*.tf")}
+    files["tfconfig/modules.json"] = b'[{"Key":"","Dir":"."}]'
+    files[".terraform.lock.hcl"] = (root / ".terraform.lock.hcl").read_bytes()
+    files.update(dict.fromkeys(("tfplan", "tfstate", "tfstate-prev"), b"fixture"))
+    return files
+
+
 class Plan(unittest.TestCase):
     def test_pinned_release(self):
         self.assertFalse(permitted("refresh", {SERVER: ["delete", "create"]}))
         self.assertFalse(permitted("steady", {SERVER: ["create"]}))
         self.assertTrue(permitted("steady", {}))
 
-    def check(self, mode, files, valid=False):
+    def check(self, mode, files, valid=False, entries=None):
         with tempfile.TemporaryDirectory() as directory:
             for name, body in files.items():
                 Path(directory, name + ".json").write_text(json.dumps(body))
+            path = Path(directory, "steady.plan" if mode == "steady" else "vault.plan")
+            if entries == "broken":
+                path.write_bytes(b"damaged")
+            else:
+                with zipfile.ZipFile(path, "w") as saved:
+                    for name, content in archive().items() if entries is None else entries:
+                        saved.writestr(name, content)
             result = subprocess.run([sys.executable, "tools/obsidian/release.py", "check", directory, mode],
                                     capture_output=True)
             self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
@@ -107,6 +125,20 @@ class Plan(unittest.TestCase):
         for mode in ("create", "steady", "refresh"):
             with self.subTest(mode=mode):
                 self.check(mode, fixture(mode), True)
+
+    def test_saved_config(self):
+        # Terraform reports identical references for both expressions.
+        main = "tfconfig/m-/main.tf"
+        files = archive()
+        wrong = files[main].replace(b"[hcloud_firewall.sync.id]", b"[hcloud_firewall.sync.id + 1]")
+        self.assertNotEqual(files[main], wrong)
+        for name, content in ((main, wrong), ("tfconfig/m-/more.tf", b""),
+                              ("tfconfig/m-/override.tf.json", b"{}")):
+            with self.subTest(name=name):
+                self.check("create", fixture("create"), entries={**files, name: content}.items())
+        with self.assertWarnsRegex(UserWarning, "Duplicate name"):
+            self.check("create", fixture("create"), entries=[*files.items(), (main, files[main])])
+        self.check("steady", fixture("steady"), entries="broken")
 
     def test_rejected(self):
         for mode, path, value in [
@@ -128,6 +160,8 @@ class Plan(unittest.TestCase):
             ("create", "inventory release", {}),
             ("create", "inventory captured_at", "2000-01-01T00:00:00Z"),
             ("create", "vault.tfvars initial_endpoints dns", ["100.64.0.1/32"]),
+            ("create", "plan configuration root_module resources 0 provisioners", [{"type": "local-exec"}]),
+            ("create", "plan configuration root_module resources 1 provisioners", [{"type": "local-exec"}]),
             ("create", "plan configuration root_module resources 0 expressions firewall_ids", {}),
             ("create", "plan resource_changes 0 change after_unknown public_net", [{"ipv6_enabled": True}]),
             ("create", "plan resource_changes 0 change after delete_protection", False),
