@@ -45,8 +45,8 @@ file containing that exact line to `$RUN/receipt` within 20 minutes.
 The helper checks builder identity, requests a graceful shutdown with
 `hcloud server shutdown --wait` and verifies an independent `off` reading
 before allowing Packer to continue. A timeout or mismatch fails the build.
-Require
-`receipt.accepted`, successful completion and a single matching manifest.
+The plugin sends another shutdown request to the stopped builder.
+Require `receipt.accepted`, successful completion and a matching manifest.
 Inspect an unbooted copy. Boot two disposable clones with separate synthetic
 keys. Verify cloud-init, distinct machine IDs, host keys and cookies, exact
 authorized keys and no enrollment. Reconcile temporary servers, IPs, keys,
@@ -144,11 +144,14 @@ protections and seven rotating daily backups.
 
 Before enrollment, verify the server ID and use the owner's protected
 Hetzner Console password reset for temporary root access via VNC. Disable
-recording and keep the password private. Check `cloud-init status --wait`,
-successful `vault-bootstrap.service` and `/etc/vault/ready` without opening
-SSH or enrolling. Verify nonempty `/etc/netplan/50-cloud-init.yaml` and
-`/etc/cloud/cloud-init.disabled`. After a restart expect cloud-init to be
-disabled. Verify the IPv4 route, guard and database services, and empty
+recording and keep the password private. Without opening SSH or enrolling,
+verify `vault-bootstrap.service` succeeded on first boot. It requires
+`cloud-init status --wait` to report `done` before setup. After setup,
+require `/etc/vault/ready`, a nonempty `/etc/netplan/50-cloud-init.yaml`
+and the marker `/etc/cloud/cloud-init.disabled`. At this point
+`cloud-init status --long` should already report `disabled-by-marker-file`
+with no errors. On reboot verify cloud-init stays disabled.
+Verify the IPv4 route, guard and database services, and empty
 metadata set. Leave metadata blocked. On a failed first boot, investigate
 before proceeding and never create the markers manually.
 Even on failure run `passwd -l root` and confirm locked
