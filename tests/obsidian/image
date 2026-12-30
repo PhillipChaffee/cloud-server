@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# No argument runs disposable fixtures. Pass a read-only mounted guest on a Noble helper.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/../../image/obsidian" && pwd)
+python3 -I - "$here" "$@" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+here = Path(sys.argv[1])
+stage = runpy.run_path(str(here / "stage"))
+seal = runpy.run_path(str(here / "seal"))
+if len(sys.argv) > 2:
+    root = Path(sys.argv[2]).resolve(strict=True)
+    if len(sys.argv) != 3 or root == Path("/") or not os.path.ismount(root):
+        sys.exit("use a separate read-only guest mount")
+    seal["inspect_image"](root)
+    stage["offline_check"](root)
+    sys.exit(0)
+
+
+class Image(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.tty = self.write("dev/tty1", "")
+        self.write("etc/machine-id", "uninitialized\n")
+        self.write("etc/systemd/system/guard.service", "fixture")
+        self.write("etc/systemd/system/systemd-networkd.service.d/guard.conf",
+                   "[Unit]\nRequires=guard.service\nAfter=guard.service\n")
+        for unit in ("ssh.service", "ssh.socket"):
+            (self.root / "etc/systemd/system" / unit).symlink_to("/dev/null")
+        self.debs = self.root / "opt/vault/debs"
+        self.files = {}
+        self.pins = {}
+        for name in ("tailscale", "couchdb", "dependency"):
+            file = self.write(f"opt/vault/debs/{name}_1_amd64.deb", name)
+            digest = hashlib.sha256(name.encode()).hexdigest()
+            self.files[file.name] = digest
+            if name != "dependency":
+                self.pins[name] = dict(version="1", architecture="amd64", sha256=digest)
+        self.write("opt/vault/packages.lock.json", json.dumps(
+            {"base_image_id": "789", "offline": self.files}))
+        self.write("opt/vault/debs/SHA256SUMS",
+                   "".join(f"{self.files[n]}  {n}\n" for n in sorted(self.files)))
+        self.args = ["a" * 32, "52", "b" * 64]
+        self.calls = []
+        self.replace(seal["seal"], run=self.run_guest, sync=lambda: self.calls.append("sync"))
+        self.replace(seal["inspect_image"], PINS=self.pins)
+
+    def write(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        return path
+
+    def replace(self, function, **changes):
+        change = patch.dict(function.__globals__, changes)
+        change.start()
+        self.addCleanup(change.stop)
+
+    def run_guest(self, *command):
+        self.calls.append(" ".join(command))
+        if command[:2] == ("cloud-init", "clean"):
+            self.write("etc/machine-id", "uninitialized\n")
+        return "status: done"
+
+    def test_sealing(self):
+        dirty = ["etc/ssh/ssh_host_ed25519_key", "root/.ssh/authorized_keys",
+                 "home/guest/.ssh/id_rsa", "root/.bash_history", "var/log/syslog",
+                 "var/lib/dbus/machine-id", "var/lib/systemd/random-seed",
+                 "var/lib/dhcp/dhclient.leases", "var/lib/cloud/seed/user-data",
+                 "var/log/journal/old-id/system.journal"]
+        for name in dirty:
+            self.write(name, "fixture")
+        self.write("etc/machine-id", "old\n")
+        seal["seal"](self.root, self.args)
+        for name in dirty:
+            path = self.root / name
+            self.assertFalse(path.exists() and path.stat().st_size, name)
+        self.assertEqual(self.calls[0], "cloud-init status --wait")
+        self.assertIn("cloud-init clean --logs --machine-id --seed --configs all", self.calls)
+        self.assertEqual(self.calls[-1], "sync")
+        self.assertEqual(self.tty.read_text(), "PASS " + " ".join(self.args) + "\n")
+
+    def no_pass(self):
+        with self.assertRaises((ValueError, RuntimeError, subprocess.CalledProcessError)):
+            seal["seal"](self.root, self.args)
+        self.assertEqual(self.tty.read_text(), "")
+
+    def test_failed_cloud_init(self):
+        def fail(*command):
+            raise subprocess.CalledProcessError(2, command)
+        self.replace(seal["seal"], run=fail)
+        self.no_pass()
+
+    def test_ineffective_cleanup(self):
+        self.write("etc/machine-id", "old")
+        self.replace(seal["seal"], run=lambda *command: "status: done")
+        self.no_pass()
+
+    def test_corrupt_deb(self):
+        (self.debs / "dependency_1_amd64.deb").write_text("bad")
+        self.no_pass()
+
+    def test_empty_checksums(self):
+        (self.debs / "SHA256SUMS").write_text("")
+        self.no_pass()
+
+    def test_extra_package(self):
+        self.write("opt/vault/debs/extra.deb", "fixture")
+        self.no_pass()
+
+    def test_pin_mismatch(self):
+        self.pins["tailscale"]["sha256"] = "0" * 64
+        self.no_pass()
+
+    def test_enrolled(self):
+        self.write("var/lib/tailscale/tailscaled.state", "fixture")
+        self.no_pass()
+
+    def test_bad_receipt_fields(self):
+        self.args[1] = "52\nPASS"
+        self.no_pass()
+
+    def test_allowlist(self):
+        for group, names in stage["ASSETS"].items():
+            for name in names.split():
+                self.write(f"src/{group}/{name}", "public")
+        self.write("src/db/secret", "fixture")
+        vault = self.root / "opt/vault"
+        stage["assets"](self.root / "src", vault)
+        self.assertFalse((vault / "db/secret").exists())
+        self.assertTrue(os.access(vault / "host/bootstrap", os.X_OK))
+        self.assertFalse(os.access(vault / "host/guard.service", os.X_OK))
+
+    def test_pin_rejected_during_staging(self):
+        self.replace(stage["inventory"], check_output=lambda *a, **kw: "tailscale 1.106.6 amd64")
+        with self.assertRaisesRegex(ValueError, "pin mismatch"):
+            stage["inventory"](self.debs, [])
+
+    def test_scoped_ubuntu_source(self):
+        self.replace(stage["repository"], check_call=self.calls.append)
+        options = stage["repository"](self.root, "ubuntu")
+        self.assertIn("Dir::Etc::sourceparts=-", options)
+        source = (self.root / "ubuntu/vault.sources").read_text()
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg "
+                      "F6ECB3762474EDA9D21B7022871920D1991BC93C", source)
+        self.assertIn("--error-on=any", self.calls[0])
+
+    def test_sources(self):
+        lock = json.loads((here / "packages.lock.json").read_text())
+        self.assertEqual(lock["pins"]["couchdb"]["version"], "3.5.4.2~noble")
+        self.assertEqual(lock["pins"]["tailscale"]["version"], "1.106.6")
+        for key in lock["repositories"].values():
+            self.assertRegex(key["fingerprint"], r"^[0-9A-F]{40}$")
+        for pin in lock["pins"].values():
+            self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+
+
+unittest.main(argv=["image"])
+PY
+if [[ $# == 1 ]]; then
+    (cd "$1/opt/vault/debs" && sha256sum --strict -c SHA256SUMS)
+fi

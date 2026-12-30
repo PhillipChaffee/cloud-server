@@ -1,0 +1,157 @@
+#!/usr/bin/python3 -I
+"""Stage the public Packer payload on a fresh Noble amd64 builder."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from subprocess import check_call, check_output
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+LOCK = json.loads((HERE / "packages.lock.json").read_text())
+PINS = LOCK["pins"]
+APPS = ("couchdb", "tailscale")
+ASSETS = {
+    "host": "bootstrap guard.nft guard.service transport tailscaled.conf sshd.conf",
+    "db": "configure local.ini isolation.conf bridge.socket bridge.service check-namespace members.py",
+}
+
+
+def require(condition, error):
+    if not condition:
+        raise ValueError(error)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def repository(work, name):
+    # APT gets an independent list and key selection for each publisher. Only
+    # Ubuntu's lists are visible while resolving dependencies.
+    repo = LOCK["repositories"][name]
+    path = work / name
+    lists = path / "lists"
+    lists.mkdir(parents=True)
+    key = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+    suites = "noble noble-security noble-updates"
+    if name != "ubuntu":
+        suites = "noble"
+        key = path / Path(repo["key"]).name
+        with urlopen(repo["key"], timeout=20) as response:
+            key.write_bytes(response.read())
+        require(digest(key) == repo["sha256"], "unexpected repository key")
+    source = path / "vault.sources"
+    source.write_text(f"Types: deb\nURIs: {repo['url']}\nSuites: {suites}\n"
+                      "Components: main\nArchitectures: amd64\n"
+                      f"Signed-By: {key} {repo['fingerprint']}\n")
+    options = ["-o", f"Dir::Etc::sourcelist={source}", "-o", "Dir::Etc::sourceparts=-",
+               "-o", f"Dir::State::lists={lists}", "-o", "Dir::Cache::pkgcache=",
+               "-o", "Dir::Cache::srcpkgcache=", "-o", "Acquire::Languages=none"]
+    check_call(["apt-get", *options, "--error-on=any", "update"])
+    return options
+
+
+def inventory(folder, ubuntu):
+    result = {}
+    for file in sorted(folder.glob("*.deb")):
+        fmt = "--showformat=${Package} ${Version} ${Architecture}"
+        name, version, arch = check_output(["dpkg-deb", "-W", fmt, file], text=True).split()
+        require(arch in ("amd64", "all"), "wrong architecture")
+        checksum = digest(file)
+        if name in PINS:
+            require(PINS[name] == dict(version=version, architecture=arch, sha256=checksum),
+                    f"pin mismatch for {name}")
+        else:
+            info = check_output(["apt-cache", *ubuntu, "show", f"{name}={version}"], text=True)
+            require(f"SHA256: {checksum}" in info.splitlines(), f"unsigned dependency {name}")
+        result[file.name] = checksum
+    return result
+
+
+def offline_check(root):
+    # Use the guest's dpkg status with neither remote candidates nor a host cache.
+    debs = sorted((root / "opt/vault/debs").glob("*.deb"))
+    check_call(["apt-get", "--simulate", "--no-download", "--no-remove",
+                "--no-install-recommends", "-o", "Dir::Etc::sourcelist=-",
+                "-o", "Dir::Etc::sourceparts=-", "-o", "Dir::Cache::pkgcache=",
+                "-o", "Dir::Cache::srcpkgcache=",
+                "-o", f"Dir::State::status={root}/var/lib/dpkg/status", "install", *debs])
+
+
+def packages(work, vault, base_id):
+    debs = vault / "debs"
+    debs.mkdir()
+    for app in APPS:
+        options = repository(work, app)
+        check_call(["apt-get", *options, "download", f"{app}={PINS[app]['version']}"], cwd=debs)
+    ubuntu = repository(work, "ubuntu")
+    apps = inventory(debs, ubuntu)
+    require(len(apps) == 2, "missing applications")
+    install = ["apt-get", *ubuntu, "-y", "--no-remove", "--no-install-recommends", "install"]
+    early = [f"{n}={PINS[n]['version']}" for n in ("nftables", "libnftables1")]
+    boot = work / "boot"
+    boot.mkdir()
+    boot_apt = [*install, "-o", f"Dir::Cache::archives={boot}"]
+    check_call([*boot_apt, "--download-only", *early, "iproute2", "util-linux"])
+    installed = inventory(boot, ubuntu)
+    check_call([*boot_apt, "--no-download", *early, "iproute2", "util-linux"])
+    late = work / "late"
+    late.mkdir()
+    check_call([*install, "-o", f"Dir::Cache::archives={late}", "--download-only",
+                *debs.glob("*.deb")])
+    for file in late.glob("*.deb"):
+        file.rename(debs / file.name)
+    files = inventory(debs, ubuntu)
+    require(apps.items() <= files.items(), "changed application")
+    (debs / "SHA256SUMS").write_text("".join(f"{val}  {key}\n" for key, val in files.items()))
+    offline_check(Path("/"))
+    return dict(base_image_id=base_id, installed=installed, offline=files)
+
+
+def assets(source, vault):
+    for group, names in ASSETS.items():
+        dest = vault / group
+        dest.mkdir()
+        for name in names.split():
+            src = source / group / name
+            if name == "members.py" and not src.exists():
+                continue
+            require(src.is_file() and src.resolve() == src, f"missing or linked asset {name}")
+            shutil.copyfile(src, dest / name)
+            (dest / name).chmod(0o755 if "." not in name or name.endswith(".py") else 0o644)
+
+
+def main(base_id):
+    require(os.getuid() == 0 and HERE.is_relative_to("/run") and re.fullmatch("[1-9][0-9]*", base_id),
+            "use stage BASE_IMAGE_ID only on the disposable builder under /run")
+    require('VERSION_CODENAME=noble' in Path("/etc/os-release").read_text().splitlines()
+            and check_output(["dpkg", "--print-architecture"]).strip() == b"amd64", "wrong base")
+    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    os.umask(0o022)
+    vault = Path("/opt/vault")
+    vault.mkdir()
+    check_call(["systemctl", "mask", "--now", "ssh.socket", "ssh.service"])
+    assets(HERE.parents[1] / "ops/obsidian", vault)
+    with TemporaryDirectory(dir="/var/tmp") as tmp:
+        work = Path(tmp)
+        work.chmod(0o755)
+        manifest = packages(work, vault, base_id)
+    check_call(["systemctl", "mask", "--now", "nftables.service"])
+    systemd = Path("/etc/systemd/system")
+    shutil.copyfile(vault / "host/guard.service", systemd / "guard.service")
+    dropin = systemd / "systemd-networkd.service.d"
+    dropin.mkdir(exist_ok=True)
+    (dropin / "guard.conf").write_text("[Unit]\nRequires=guard.service\nAfter=guard.service\n")
+    check_call(["systemctl", "enable", "guard.service"])
+    check_call(["systemctl", "is-enabled", "guard.service"])
+    (vault / "packages.lock.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

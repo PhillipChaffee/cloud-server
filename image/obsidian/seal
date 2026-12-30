@@ -1,0 +1,102 @@
+#!/usr/bin/python3 -I
+"""Run as a transient unit ordered After=cloud-final.service."""
+import json
+import os
+from os import sync
+from pathlib import Path
+import re
+import runpy
+import shutil
+from subprocess import check_output
+import sys
+
+HERE = Path(__file__).resolve().parent
+stage = runpy.run_path(str(HERE / "stage"))
+PINS = stage["PINS"]
+require = stage["require"]
+
+
+def run(*command):
+    return check_output(command, text=True).strip()
+
+
+def residue(root):
+    patterns = [
+        "etc/ssh/ssh_host_*", "var/lib/dbus/machine-id", "var/lib/cloud/*",
+        "var/lib/systemd/random-seed", "var/lib/systemd/credential.secret",
+        "var/lib/dhcp/*", "var/lib/NetworkManager/*lease*", "var/lib/NetworkManager/secret_key",
+        "var/log/journal/*", "var/lib/systemd/network/*lease*",
+        "etc/ssl/private/ssl-cert-snakeoil.key", "etc/ssl/certs/ssl-cert-snakeoil.pem",
+    ]
+    for home in ("root", "home/*"):
+        patterns.extend(f"{home}/{name}" for name in (".ssh", ".*history*", ".viminfo", ".rnd"))
+    for pattern in patterns:
+        yield from root.glob(pattern)
+    for log in (root / "var/log").rglob("*"):
+        if not log.is_symlink() and log.is_file() and log.stat().st_size:
+            yield log
+
+
+def check_payload(root):
+    systemd = root / "etc/systemd/system"
+    for unit in ("ssh.service", "ssh.socket"):
+        require(os.readlink(systemd / unit) == "/dev/null", "SSH not masked")
+    require((systemd / "guard.service").is_file(), "missing boot guard")
+    order = (systemd / "systemd-networkd.service.d/guard.conf").read_text().splitlines()
+    require({"Requires=guard.service", "After=guard.service"} <= set(order), "unguarded network")
+    for path in ("var/lib/tailscale", "usr/sbin/tailscaled", "usr/bin/tailscale",
+                 "opt/couchdb", "root/.erlang.cookie", "home/*/.erlang.cookie"):
+        require(not any(root.glob(path)), "unexpected application state")
+    vault = root / "opt/vault"
+    manifest = json.loads((vault / "packages.lock.json").read_text())
+    require(re.fullmatch("[1-9][0-9]*", manifest["base_image_id"]), "missing base")
+    files = manifest["offline"]
+    for app in stage["APPS"]:
+        pin = PINS[app]
+        name = f"{app}_{pin['version']}_{pin['architecture']}.deb"
+        require(files.get(name) == pin["sha256"], "application pin mismatch")
+    debs = vault / "debs"
+    require({p.name for p in debs.iterdir()} == {*files, "SHA256SUMS"}, "unexpected package set")
+    sums = ""
+    for name, checksum in sorted(files.items()):
+        file = debs / name
+        require(file.is_file() and not file.is_symlink() and name.endswith(".deb")
+                and stage["digest"](file) == checksum, "corrupt package")
+        sums += f"{checksum}  {name}\n"
+    require((debs / "SHA256SUMS").read_text() == sums, "wrong checksums")
+
+
+def inspect_image(root):
+    check_payload(root)
+    require((root / "etc/machine-id").read_text() == "uninitialized\n", "old machine ID")
+    require(not any(residue(root)), "persistent identity or logs")
+
+
+def seal(root, args):
+    nonce, server, digest = args
+    require(re.fullmatch("[a-f0-9]{32,64}", nonce) and re.fullmatch("[1-9][0-9]*", server)
+            and re.fullmatch("[a-f0-9]{64}", digest), "invalid receipt")
+    require(run("cloud-init", "status", "--wait") == "status: done", "failed cloud-init")
+    check_payload(root)
+    # Stop shutdown writers before erasing their output. Runtime masks expire
+    # with this boot. Journald continues to serve the system from tmpfs.
+    run("systemctl", "mask", "--runtime", "--now", "systemd-random-seed.service",
+        "systemd-update-utmp.service", "getty@tty1.service", "syslog.socket", "rsyslog.service")
+    run("journalctl", "--relinquish-var")
+    run("cloud-init", "clean", "--logs", "--machine-id", "--seed", "--configs", "all")
+    for path in residue(root):
+        if path.is_relative_to(root / "var/log") and path.is_file() and not path.is_symlink():
+            path.write_bytes(b"")
+        elif path.is_symlink() or not path.is_dir():
+            path.unlink()
+        else:
+            shutil.rmtree(path)
+    inspect_image(root)
+    sync()
+    with (root / "dev/tty1").open("w") as tty:
+        print("PASS", *args, file=tty)
+
+
+if __name__ == "__main__":
+    require(os.getuid() == 0 and HERE.is_relative_to("/run"), "builder only")
+    seal(Path("/"), sys.argv[1:])
