@@ -27,7 +27,9 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    (verified Ubuntu 24.04 x86) and `build_firewall_id`, and the output of
    `git rev-parse --short=12 HEAD` for `revision`. Require exactly 12
    lowercase hexadecimal characters. Verify Packer 1.16.3
-   and hcloud plugin 1.9.0. Run commands individually.
+   and hcloud plugin 1.9.0. Install the hcloud CLI (tested with 1.69.0)
+   on the same PATH. Both clients must use the same vault token and
+   default endpoints. Run commands individually.
 
 ```bash
 python3 tools/obsidian/bake.py prepare "$RUN"
@@ -39,7 +41,11 @@ packer build -var-file="$RUN/build.pkrvars.hcl" image/obsidian
 
 During the build compare the VNC line `PASS RUN_ID SERVER_ID DIGEST` to
 the build variables and actual builder ID. Atomically rename a temporary
-file containing that exact line to `$RUN/receipt` within 20 minutes. Require
+file containing that exact line to `$RUN/receipt` within 20 minutes.
+The helper checks builder identity, requests a graceful shutdown with
+`hcloud server shutdown --wait` and verifies an independent `off` reading
+before allowing Packer to continue. A timeout or mismatch fails the build.
+Require
 `receipt.accepted`, successful completion and a single matching manifest.
 Inspect an unbooted copy. Boot two disposable clones with separate synthetic
 keys. Verify cloud-init, distinct machine IDs, host keys and cookies, exact
@@ -140,7 +146,12 @@ Before enrollment, verify the server ID and use the owner's protected
 Hetzner Console password reset for temporary root access via VNC. Disable
 recording and keep the password private. Check `cloud-init status --wait`,
 successful `vault-bootstrap.service` and `/etc/vault/ready` without opening
-SSH or enrolling. Even on failure run `passwd -l root` and confirm locked
+SSH or enrolling. Verify nonempty `/etc/netplan/50-cloud-init.yaml` and
+`/etc/cloud/cloud-init.disabled`. After a restart expect cloud-init to be
+disabled. Verify the IPv4 route, guard and database services, and empty
+metadata set. Leave metadata blocked. On a failed first boot, investigate
+before proceeding and never create the markers manually.
+Even on failure run `passwd -l root` and confirm locked
 status with `passwd -S root` before logging out. Stop on any failure.
 
 Archive the creation JSON before reusing its path. Refresh inventory including

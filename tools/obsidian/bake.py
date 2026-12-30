@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tarfile
 import time
@@ -83,6 +84,23 @@ def matches(line, run, server, digest):
     return line in (expected, expected + "\n")
 
 
+def stop_builder(server, values):
+    labels = dict(owner="obsidian", run_id=values["run_id"], revision=values["revision"])
+
+    def verify(status):
+        raw = subprocess.check_output(["hcloud", "server", "describe", server, "-o", "json"], timeout=15)
+        current = json.loads(raw)
+        require(current["id"] == int(server) and current["name"] == "build-" + values["run_id"]
+                and current["labels"] == labels and current["status"] == status,
+                f"expected matching {status} builder")
+
+    verify("running")
+    # Plugin 1.9.0 waits for the ACPI request, which can finish before power-off.
+    subprocess.check_output(["hcloud", "server", "shutdown", "--wait", "--wait-timeout", "20s", server],
+                            timeout=25)
+    verify("off")
+
+
 def wait(directory, server):
     directory = private(directory)
     require(re.fullmatch("[1-9][0-9]*", server), "invalid builder ID")
@@ -111,7 +129,10 @@ def wait(directory, server):
         require(matches(line, values["run_id"], server, values["digest"]), "invalid receipt")
         if time.monotonic() >= deadline:
             break
-        (directory / "receipt.accepted").touch(exist_ok=False)
+        accepted = directory / "receipt.accepted"
+        require(not os.path.lexists(accepted), "receipt already accepted")
+        stop_builder(server, values)
+        accepted.touch(exist_ok=False)
         return
     raise TimeoutError("no matching seal within 20 minutes")
 

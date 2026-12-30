@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -55,11 +56,36 @@ class Receipt(unittest.TestCase):
 
     def test_receipt(self):
         line = self.prepared()
-        with patch("time.sleep", side_effect=lambda delay: self.receipt.write_text(line)) as sleep:
+        with patch("time.sleep", side_effect=lambda delay: self.receipt.write_text(line)) as sleep, \
+                patch("tools.obsidian.bake.stop_builder") as stop:
             wait(self.run_dir, "52")
             sleep.assert_called_once_with(5)
+            stop.assert_called_once()
         with self.assertRaises((ValueError, FileExistsError)):
             wait(self.run_dir, "52")
+
+    def test_shutdown(self):
+        self.receipt.write_text(self.prepared())
+        run = self.receipt.read_text().split()[1]
+        builder = dict(id=52, name=f"build-{run}", status="running",
+                       labels=dict(owner="obsidian", revision="f" * 12, run_id=run))
+        for mismatch in (dict(id=53), dict(labels={}), dict(name="other"), dict(status="off")):
+            with patch("subprocess.check_output", return_value=json.dumps(builder | mismatch)) as call, \
+                    self.assertRaises(ValueError):
+                wait(self.run_dir, "52")
+            self.assertEqual(call.call_count, 1)
+        for failure in (subprocess.TimeoutExpired("hcloud", 25), subprocess.CalledProcessError(1, "hcloud"),
+                        b"shutdown accepted"):
+            with patch("subprocess.check_output", side_effect=[json.dumps(builder), failure, json.dumps(builder)]), \
+                    self.assertRaises((ValueError, subprocess.SubprocessError)):
+                wait(self.run_dir, "52")
+            self.assertFalse((self.run_dir / "receipt.accepted").exists())
+        with patch("subprocess.check_output", side_effect=[
+            json.dumps(builder), b"", json.dumps(builder | dict(status="off"))
+        ]) as call:
+            wait(self.run_dir, "52")
+        self.assertIn("--wait", call.call_args_list[1].args[0])
+        self.assertTrue((self.run_dir / "receipt.accepted").exists())
 
     def test_invalid(self):
         line = self.prepared()

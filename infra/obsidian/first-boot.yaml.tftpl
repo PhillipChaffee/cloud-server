@@ -31,6 +31,8 @@ write_files:
       ExecStartPre=/bin/sh -ec 'result="$(cloud-init status --wait)" && test "$result" = "status: done"'
       ExecStart=/opt/vault/host/bootstrap
       ExecStart=/opt/vault/db/configure
+      ExecStart=/usr/bin/test -s /etc/netplan/50-cloud-init.yaml
+      ExecStart=/usr/bin/touch /etc/cloud/cloud-init.disabled
       ExecStart=/usr/bin/touch /etc/vault/ready
 runcmd:
   - |

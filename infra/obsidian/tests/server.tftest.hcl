@@ -67,6 +67,19 @@ run "protect_root_disk" {
     )
     error_message = "Boot must use one bare key and frozen sorted endpoints."
   }
+  assert {
+    condition = endswith(trimspace(one([
+      for file in yamldecode(hcloud_server.sync.user_data).write_files : file.content
+      if file.path == "/etc/systemd/system/vault-bootstrap.service"
+      ])), join("\n", [
+      "ExecStart=/opt/vault/host/bootstrap",
+      "ExecStart=/opt/vault/db/configure",
+      "ExecStart=/usr/bin/test -s /etc/netplan/50-cloud-init.yaml",
+      "ExecStart=/usr/bin/touch /etc/cloud/cloud-init.disabled",
+      "ExecStart=/usr/bin/touch /etc/vault/ready",
+    ]))
+    error_message = "Retire cloud-init only after successful setup with a persistent network configuration."
+  }
 }
 
 run "short_revision" {

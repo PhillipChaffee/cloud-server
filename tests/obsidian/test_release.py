@@ -45,7 +45,7 @@ def fixture(mode):
                image=image, ssh_keys=[key], server_type=kind, servers=[], firewalls=[])
     server = dict(name="node-01", image="111", ssh_keys=["222"], location="hel1",
                   server_type="cx23", backups=True, delete_protection=True, rebuild_protection=True,
-                  network=[], ignore_remote_firewall_ids=False, user_data="/chKuW9p65XeFWbCVddcGUyVeXU=",
+                  network=[], ignore_remote_firewall_ids=False, user_data="NqGevDyaetRHQh+0fTVs8Hk7D7Y=",
                   public_net=[dict(ipv4_enabled=True, ipv6_enabled=False)])
     firewall = dict(name="node-01", apply_to=[], rule=rules(10))
     if not create:
