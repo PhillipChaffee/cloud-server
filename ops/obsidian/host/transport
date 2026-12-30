@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from subprocess import check_output
 import sys
+from tempfile import NamedTemporaryFile
 
 ROOT = Path("/")
 HERE = Path(__file__).resolve().parent
@@ -64,10 +65,22 @@ def configure(obj):
             + ("Domains=~.\n" if key == "DNS" else ""))
 
 
+def publish_host_namespace():
+    # The mount source must exist before systemd prepares the database sandbox.
+    marker = ROOT / "run/vault-host-net"
+    namespace = os.readlink(ROOT / "proc/1/ns/net")
+    with NamedTemporaryFile(dir=marker.parent, mode="w", delete=False) as stream:
+        stream.write(namespace)
+    pending = Path(stream.name)
+    pending.chmod(0o644)
+    pending.replace(marker)
+
+
 def boot():
     rules = (HERE / "guard.nft").read_text() + "\n"
     run("sysctl", "-qw", "net.ipv4.ip_forward=0", "net.ipv6.conf.all.forwarding=0")
     run("nft", "-f", "-", data=rules)
+    publish_host_namespace()
     if active().parent.exists() or (ROOT / "usr/sbin/tailscaled").exists():
         obj = read(active())
         configure(obj)

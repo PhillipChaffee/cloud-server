@@ -224,6 +224,10 @@ class Guest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        (self.root / "run").mkdir()
+        self.namespace = self.root / "proc/1/ns/net"
+        self.namespace.parent.mkdir(parents=True)
+        self.namespace.symlink_to("net:[100]")
         self.initial = self.write("etc/vault/endpoints.json", json.dumps(endpoints))
         self.active = self.root / "etc/vault/transport/active.json"
         self.new = self.write("new", json.dumps(changed))
@@ -269,6 +273,26 @@ class Guest(unittest.TestCase):
         self.assertEqual(json.loads(self.active.read_text()), endpoints)
         self.assertIn("flush set inet vault metadata", self.rules[-1])
         self.assertNotIn("add element inet vault metadata", self.rules[-1])
+
+    def test_boot_publishes_host_namespace(self):
+        marker = self.root / "run/vault-host-net"
+        self.start()
+        self.assertEqual(marker.read_text(), "net:[100]")
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o644)
+        self.namespace.unlink()
+        self.namespace.symlink_to("net:[200]")
+        with marker.open() as old:
+            transport["boot"]()
+            self.assertEqual(old.read(), "net:[100]")
+        self.assertEqual(marker.read_text(), "net:[200]")
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o644)
+
+    def test_missing_host_namespace_stops_boot(self):
+        self.namespace.unlink()
+        with self.assertRaises(FileNotFoundError):
+            transport["boot"]()
+        self.assertIn("policy drop", self.rules[-1])
+        self.assertFalse((self.root / "run/vault-host-net").exists())
 
     def test_cold_boot_and_rotation(self):
         self.start()

@@ -19,11 +19,6 @@ def verify(role, own, host, database, interfaces):
 
 
 def launch(role):
-    if role == "host" and os.getuid() == 0:
-        # PID 1 namespace symlink is unreadable by the unprivileged daemons.
-        HOST.write_text(os.readlink("/proc/1/ns/net"))
-        HOST.chmod(0o644)
-        return
     if os.getuid() == 0 or role not in ("couchdb", "bridge"):
         raise ValueError("unexpected launcher")
     own = os.readlink("/proc/self/ns/net")
