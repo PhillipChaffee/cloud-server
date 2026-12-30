@@ -18,10 +18,46 @@ ASSETS = Path("/opt/vault/db")
 ORIGINS = ["app://obsidian.md", "capacitor://localhost", "http://localhost"]
 
 
+def startup(launch):
+    class Executed(Exception):
+        pass
+
+    with tempfile.TemporaryDirectory() as directory:
+        marker = Path(directory) / "network"
+        host = Path(directory) / "host"
+        host.write_text("host")
+        chmod = Path.chmod
+
+        def grant_read(path, mode):
+            assert not marker.exists(), "namespace published before permission change"
+            chmod(path, mode)
+
+        def start_database(delay):
+            assert not marker.exists()
+            try:
+                launch("couchdb")
+            except Executed:
+                assert marker.read_text() == "private"
+                assert marker.stat().st_mode & 0o004
+
+        with patch.dict(launch.__globals__, HOST=host, DATABASE=marker), \
+                patch("os.getuid", return_value=1000), patch("os.readlink", return_value="private"), \
+                patch("socket.if_nameindex", return_value=[(1, "lo")]), \
+                patch("time.sleep", start_database), patch.object(Path, "chmod", grant_read), \
+                patch("os.execl", side_effect=Executed) as execute:
+            try:
+                launch("bridge")
+            except Executed:
+                pass
+            assert execute.call_count == 2
+            assert execute.call_args.args[-1] == "127.0.0.1:5984"
+
+
 def fixtures():
     here = Path(__file__).resolve().parents[2] / "ops/obsidian/db"
     prepare = runpy.run_path(str(here / "configure"))["prepare"]
     verify = runpy.run_path(str(here / "check-namespace"))["verify"]
+    startup(runpy.run_path(str(here / "check-namespace"))["launch"])
     for role in ("bridge", "couchdb"):
         verify(role, "private", "host", "private", ["lo"])
         for own, links in (("host", ["lo"]), ("private", ["lo", "eth0"])):

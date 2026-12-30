@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+from tempfile import NamedTemporaryFile
 import time
 
 HOST = Path("/run/vault-host-net")
@@ -34,8 +35,11 @@ def launch(role):
     verify(role, own, HOST.read_text(), DATABASE.read_text() if role == "bridge" else None,
            [name for _, name in socket.if_nameindex()])
     if role == "couchdb":
-        DATABASE.write_text(own)
-        DATABASE.chmod(0o644)
+        with NamedTemporaryFile(dir=DATABASE.parent, mode="w", delete=False) as stream:
+            stream.write(own)
+        pending = Path(stream.name)
+        pending.chmod(0o644)
+        pending.replace(DATABASE)
         os.execl("/opt/couchdb/bin/couchdb", "couchdb")
     proxy = "/usr/lib/systemd/systemd-socket-proxyd"
     os.execl(proxy, proxy, "127.0.0.1:5984")
