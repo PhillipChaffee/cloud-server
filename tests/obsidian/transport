@@ -2,19 +2,23 @@
 # No arguments run local fixtures. Use --lab-* only on isolated Noble clones.
 set -euo pipefail
 # The lab peer serves HTTPS 200 at both 192.0.2.10 and 192.0.2.11.
+host=/opt/vault/host
 if (( $# )); then
     [[ $(uname -s) == Linux && $EUID == 0 && $# == 1 ]]
-    host=/opt/vault/host
+fi
+if (( $# )) && [[ $1 != --lab-peer ]]; then
     get=(curl --noproxy '*' -kfsS --connect-timeout 2 --max-time 4 -o /dev/null)
-    blocked() {
-        local result=0
-        "$@" 2>/dev/null || result=$?
-        test "$result" = 28
-    }
+    blocked=(python3 -I -c '
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2).close()
+except TimeoutError:
+    sys.exit(0)
+sys.exit("unexpected TCP connection")')
     relay() {
-        # Attach only this fresh positive-control socket to the daemon cgroup.
+        # Attach only the fresh probe to the daemon cgroup.
         bash -ec 'echo $$ > /sys/fs/cgroup/system.slice/tailscaled.service/cgroup.procs; exec "$@"' \
-             probe "${get[@]}" "https://192.0.2.$1/"
+             probe "$@"
     }
     verify() {
         systemctl is-active --quiet guard.service
@@ -24,10 +28,10 @@ if (( $# )); then
         test "$(systemctl is-enabled ssh.socket || true)" = masked
         install -d -m 0755 /run/sshd
         sshd -T | grep -Fx 'passwordauthentication no'
-        relay "$1"
-        blocked runuser -u nobody -- "${get[@]}" "https://192.0.2.$1/"
-        blocked relay "$2"
-        blocked "${get[@]}" http://169.254.169.254/
+        relay "${get[@]}" "https://192.0.2.$1/"
+        runuser -u nobody -- "${blocked[@]}" "192.0.2.$1" 443
+        relay "${blocked[@]}" "192.0.2.$2" 443
+        "${blocked[@]}" 169.254.169.254 80
     }
     no_ssh() {
         if systemctl is-active --quiet ssh.service ssh.socket; then exit 1; fi
@@ -36,14 +40,6 @@ if (( $# )); then
         --lab-baseline)
             runuser -u nobody -- "${get[@]}" https://192.0.2.10/
             runuser -u nobody -- "${get[@]}" https://192.0.2.11/
-            ;;
-        --lab-peer)
-            # On the peer, probe the clone's two lab-only public interfaces.
-            for addr in 192.0.2.20 '[2001:db8::20]'; do
-                for port in 22 443 5984 15984; do
-                    blocked "${get[@]}" "http://$addr:$port/"
-                done
-            done
             ;;
         --lab-rotate)
             verify 10 11
@@ -84,23 +80,143 @@ if (( $# )); then
     esac
     exit 0
 fi
-here=$(cd "$(dirname "$0")/../../ops/obsidian/host" && pwd)
-python3 -I - "$here" <<'PY'
+if (( $# )); then
+    here=$host
+else
+    here=$(cd "$(dirname "$0")/../../ops/obsidian/host" && pwd)
+fi
+python3 -I - "$here" "$@" <<'PY'
+from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 here = Path(sys.argv[1])
 transport = runpy.run_path(str(here / "transport"))
 bootstrap = runpy.run_path(str(here / "bootstrap"))
 endpoints = dict(https=["192.0.2.10/32"], dns=["192.0.2.53/32"], ntp=["192.0.2.123/32"])
 changed = dict(endpoints, https=["192.0.2.11/32"])
+
+
+def probe(addr, port, filtered):
+    try:
+        client = socket.create_connection((addr, port), timeout=2)
+    except TimeoutError:
+        if not filtered:
+            raise
+    else:
+        client.close()
+        if filtered:
+            raise AssertionError(f"unexpected TCP connection to {addr} port {port}")
+
+
+def verify_neighbor(entries, mac):
+    if len(entries) != 1 or entries[0].get("lladdr") != mac or "PERMANENT" not in entries[0]["state"]:
+        raise AssertionError("missing permanent lab neighbor")
+
+
+def lab_peer():
+    # Rehearse the installed policy in fresh namespaces. Never open the guest itself.
+    names = [f"vault-{os.getpid()}-{i}" for i in range(2)]
+    devices = ["guard0", "peer0"]
+    macs = ["02:00:00:00:00:20", "02:00:00:00:00:10"]
+    hosts = [("192.0.2.20", "2001:db8::20"), ("192.0.2.10", "2001:db8::10")]
+    ports = (22, 443, 5984, 15984)
+    def ip(*args):
+        return subprocess.check_output(["ip", *args])
+
+    with ExitStack() as stack:
+        ns = []
+        for name in names:
+            ip("netns", "add", name)
+            stack.callback(ip, "netns", "del", name)
+            ns.append(stack.enter_context(open("/run/netns/" + name, "rb")).fileno())
+        original = stack.enter_context(open("/proc/self/ns/net", "rb"))
+        stack.callback(os.setns, original.fileno())
+        os.setns(ns[0])
+        ip("link", "add", devices[0], "type", "veth", "peer", "name", devices[1], "netns", names[1])
+        for i, dev in enumerate(devices):
+            os.setns(ns[i])
+            ip("link", "set", dev, "address", macs[i], "up")
+            ip("addr", "add", hosts[i][0] + "/24", "dev", dev)
+            ip("addr", "add", hosts[i][1] + "/64", "dev", dev, "nodad")
+            for target in hosts[1 - i]:
+                ip("neigh", "replace", target, "lladdr", macs[1 - i], "nud", "permanent", "dev", dev)
+        os.setns(ns[0])
+        for addr, family in zip(hosts[0], (socket.AF_INET, socket.AF_INET6)):
+            for port in ports:
+                stack.enter_context(socket.create_server((addr, port), family=family))
+        for filtered in (False, True):
+            if filtered:
+                os.setns(ns[0])
+                subprocess.check_call(["nft", "-f", "/opt/vault/host/guard.nft"])
+            for i, dev in enumerate(devices):
+                os.setns(ns[i])
+                for target in hosts[1 - i]:
+                    entries = json.loads(ip("-j", "neigh", "show", "to", target, "dev", dev))
+                    verify_neighbor(entries, macs[1 - i])
+            os.setns(ns[1])
+            for addr in hosts[0]:
+                for port in ports:
+                    probe(addr, port, filtered)
+
+
+if sys.argv[2:] == ["--lab-peer"]:
+    lab_peer()
+    sys.exit(0)
+
+
+class PeerProbe(unittest.TestCase):
+    def test_all_controls_precede_filtering(self):
+        calls = []
+        def ip(args):
+            if "-j" in args:
+                mac = "02:00:00:00:00:" + args[5][-2:]
+                return json.dumps([{"lladdr": mac, "state": ["PERMANENT"]}])
+        def connect(addr, timeout):
+            calls.append(addr)
+            if "nft" in calls:
+                raise TimeoutError
+            return Mock()
+        with patch("builtins.open"), patch("os.setns", create=True), \
+                patch("subprocess.check_output", side_effect=ip), patch("socket.create_server"), \
+                patch("subprocess.check_call", side_effect=lambda cmd: calls.append(cmd[0])), \
+                patch("socket.create_connection", side_effect=connect):
+            lab_peer()
+        targets = [(addr, port) for addr in ("192.0.2.20", "2001:db8::20")
+                   for port in (22, 443, 5984, 15984)]
+        self.assertEqual(calls, targets + ["nft"] + targets)
+
+    def test_accepted_connection_fails_immediately(self):
+        client = Mock()
+        with patch("socket.create_connection", return_value=client), self.assertRaises(AssertionError):
+            probe("2001:db8::20", 443, filtered=True)
+        client.close.assert_called_once()
+        client.recv.assert_not_called()
+
+    def test_needs_positive_control_and_timeout(self):
+        with patch("socket.create_connection", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                probe("192.0.2.20", 22, filtered=False)
+            probe("192.0.2.20", 22, filtered=True)
+        with patch("socket.create_connection", side_effect=ConnectionRefusedError):
+            with self.assertRaises(ConnectionRefusedError):
+                probe("192.0.2.20", 22, filtered=True)
+
+    def test_missing_or_stale_neighbor_fails(self):
+        for entries in ([], [{"lladdr": "a", "state": ["STALE"]}],
+                        [{"lladdr": "b", "state": ["PERMANENT"]}]):
+            with self.assertRaises(AssertionError):
+                verify_neighbor(entries, "a")
+        verify_neighbor([{"lladdr": "a", "state": ["PERMANENT"]}], "a")
 
 
 class Guest(unittest.TestCase):
