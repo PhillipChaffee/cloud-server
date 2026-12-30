@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# No arguments run local fixtures. Use --lab-* only on isolated Noble clones.
+set -euo pipefail
+# The lab peer serves HTTPS 200 at both 192.0.2.10 and 192.0.2.11.
+if (( $# )); then
+    [[ $(uname -s) == Linux && $EUID == 0 && $# == 1 ]]
+    host=/opt/vault/host
+    get=(curl --noproxy '*' -kfsS --connect-timeout 2 --max-time 4 -o /dev/null)
+    blocked() {
+        local result=0
+        "$@" 2>/dev/null || result=$?
+        test "$result" = 28
+    }
+    relay() {
+        # Attach only this fresh positive-control socket to the daemon cgroup.
+        bash -ec 'echo $$ > /sys/fs/cgroup/system.slice/tailscaled.service/cgroup.procs; exec "$@"' \
+             probe "${get[@]}" "https://192.0.2.$1/"
+    }
+    verify() {
+        systemctl is-active --quiet guard.service
+        systemctl is-active --quiet tailscaled.service
+        test "$(sysctl -n net.ipv4.ip_forward)" = 0
+        test "$(sysctl -n net.ipv6.conf.all.forwarding)" = 0
+        test "$(systemctl is-enabled ssh.socket || true)" = masked
+        install -d -m 0755 /run/sshd
+        sshd -T | grep -Fx 'passwordauthentication no'
+        relay "$1"
+        blocked runuser -u nobody -- "${get[@]}" "https://192.0.2.$1/"
+        blocked relay "$2"
+        blocked "${get[@]}" http://169.254.169.254/
+    }
+    no_ssh() {
+        if systemctl is-active --quiet ssh.service ssh.socket; then exit 1; fi
+    }
+    case $1 in
+        --lab-baseline)
+            runuser -u nobody -- "${get[@]}" https://192.0.2.10/
+            runuser -u nobody -- "${get[@]}" https://192.0.2.11/
+            ;;
+        --lab-peer)
+            # On the peer, probe the clone's two lab-only public interfaces.
+            for addr in 192.0.2.20 '[2001:db8::20]'; do
+                for port in 22 443 5984 15984; do
+                    blocked "${get[@]}" "http://$addr:$port/"
+                done
+            done
+            ;;
+        --lab-rotate)
+            verify 10 11
+            systemctl restart tailscaled.service
+            verify 10 11
+            printf '%s\n' '{"https":["192.0.2.11/32"],"dns":["192.0.2.53/32"],"ntp":["192.0.2.123/32"]}' > /run/rotate.json
+            "$host/transport" refresh /run/rotate.json
+            verify 11 10
+            cat /proc/sys/kernel/random/boot_id > /etc/vault/lab-boot
+            ;;
+        --lab-rebooted)
+            test "$(cat /etc/vault/lab-boot)" != "$(cat /proc/sys/kernel/random/boot_id)"
+            verify 11 10
+            ;;
+        --lab-missing)
+            systemctl stop tailscaled.service
+            install -d /run/systemd/system/tailscaled.service.d
+            printf '[Service]\nNFTSet=\nRestart=no\n' >/run/systemd/system/tailscaled.service.d/zz-missing.conf
+            systemctl daemon-reload
+            nft flush set inet vault tailscaled
+            if systemctl start tailscaled.service; then exit 1; fi
+            no_ssh
+            ;;
+        --lab-corrupt)
+            # Fresh guarded clone, before bootstrap.
+            debs=(/opt/vault/debs/*.deb)
+            printf x >>"${debs[0]}"
+            if "$host/bootstrap"; then exit 1; fi
+            no_ssh
+            ;;
+        --lab-failed-boot)
+            # Separate clone, append invalid syntax to guard.nft offline and cold boot.
+            systemctl is-failed --quiet guard.service
+            if systemctl is-active --quiet systemd-networkd.service tailscaled.service; then exit 1; fi
+            no_ssh
+            ;;
+        *) exit 2 ;;
+    esac
+    exit 0
+fi
+here=$(cd "$(dirname "$0")/../../ops/obsidian/host" && pwd)
+python3 -I - "$here" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+here = Path(sys.argv[1])
+transport = runpy.run_path(str(here / "transport"))
+bootstrap = runpy.run_path(str(here / "bootstrap"))
+endpoints = dict(https=["192.0.2.10/32"], dns=["192.0.2.53/32"], ntp=["192.0.2.123/32"])
+changed = dict(endpoints, https=["192.0.2.11/32"])
+
+
+class Guest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.initial = self.write("etc/vault/endpoints.json", json.dumps(endpoints))
+        self.active = self.root / "etc/vault/transport/active.json"
+        self.new = self.write("new", json.dumps(changed))
+        self.rules = []
+        self.calls = []
+        self.group = self.write("proc/self/cgroup", "0::/system.slice/tailscaled.service\n")
+        self.policy = self.write("usr/sbin/policy-rc.d", "original policy")
+        self.pkg = self.root / "opt/vault"
+        self.debs = {}
+        for name in ("couchdb", "tailscale", "dependency"):
+            file = self.write(f"opt/vault/debs/{name}_1_amd64.deb", name)
+            self.debs[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        self.write("opt/vault/packages.lock.json", json.dumps({"offline": self.debs}))
+        self.write("opt/vault/debs/SHA256SUMS",
+                   "".join(f"{self.debs[n]}  {n}\n" for n in sorted(self.debs)))
+        self.patch(transport["boot"], ROOT=self.root, run=self.run_guest)
+        self.patch(bootstrap["install"], ROOT=self.root, run=self.run_guest)
+
+    def write(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        return path
+
+    def patch(self, fn, **changes):
+        patcher = patch.dict(fn.__globals__, changes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_guest(self, *command, data=None):
+        self.calls.append(" ".join(map(str, command)))
+        if command[0] == "nft" and data:
+            self.rules.append(data)
+        if command[0] == "dpkg":
+            self.assertIn("exit 101", self.policy.read_text())
+            self.assertTrue(self.policy.stat().st_mode & 0o111)
+        return ""
+
+    def start(self):
+        transport["boot"]()
+        self.assertIn("169.254.169.254", self.rules[-1])
+        transport["initialize"]()
+        self.assertEqual(json.loads(self.active.read_text()), endpoints)
+        self.assertIn("flush set inet vault metadata", self.rules[-1])
+        self.assertNotIn("add element inet vault metadata", self.rules[-1])
+
+    def test_cold_boot_and_rotation(self):
+        self.start()
+        transport["refresh"](self.new)
+        self.assertEqual(json.loads(self.active.read_text()), changed)
+        batch = self.rules[-1]
+        self.assertIn("192.0.2.11", batch)
+        self.assertNotIn("192.0.2.10", batch)
+        for name in ("tailscaled", "resolved", "timesyncd"):
+            self.assertNotIn(name, batch)
+        transport["initialize"]()
+        transport["boot"]()
+        self.assertIn("192.0.2.11", self.rules[-1])
+        self.assertNotIn("192.0.2.10", self.rules[-1])
+        self.assertNotIn("add element inet vault metadata", self.rules[-1])
+
+    def test_bad_endpoints_never_replace_runtime_or_disk(self):
+        self.start()
+        bad = [dict(), dict(endpoints, extra=[]), dict(endpoints, dns=[])]
+        for value in ("0.0.0.0/0", "192.0.2.4/24", "192.0.2.4", "169.254.169.254/32",
+                      "127.0.0.1/32", "100.64.0.1/32", "::/0", "192.0.2.4/32 }", 42):
+            bad.append(dict(endpoints, https=[value]))
+        before = list(self.rules)
+        for obj in bad:
+            with self.subTest(obj=obj), self.assertRaises(ValueError):
+                self.new.write_text(json.dumps(obj))
+                transport["refresh"](self.new)
+        self.assertEqual(json.loads(self.active.read_text()), endpoints)
+        self.assertEqual(self.rules, before)
+
+    def test_missing_persistent_state_stops_boot(self):
+        self.start()
+        self.active.unlink()
+        with self.assertRaises(FileNotFoundError):
+            transport["boot"]()
+        self.assertIn("policy drop", self.rules[-1])
+
+    def test_invalid_initial_data_closes_metadata(self):
+        self.initial.write_text("{}")
+        with self.assertRaises(ValueError):
+            transport["initialize"]()
+        self.assertEqual(self.rules[-1], "flush set inet vault metadata\n")
+        self.assertFalse(self.active.exists())
+
+    def test_service_restart_failure_restores_both(self):
+        self.start()
+        self.new.write_text(json.dumps(dict(changed, dns=["192.0.2.55/32"])))
+        def fail(*args, **kwargs):
+            if args[:2] == ("systemctl", "restart"):
+                raise subprocess.CalledProcessError(1, args)
+            return self.run_guest(*args, **kwargs)
+        self.patch(transport["refresh"], run=fail)
+        with self.assertRaises(subprocess.CalledProcessError):
+            transport["refresh"](self.new)
+        self.assertEqual(json.loads(self.active.read_text()), endpoints)
+        self.assertIn("192.0.2.53", self.rules[-1])
+        self.assertNotIn("192.0.2.55", self.rules[-1])
+
+    def test_failed_nft_update(self):
+        self.start()
+        def fail(*args, **kwargs):
+            if args[0] == "nft":
+                raise subprocess.CalledProcessError(1, args)
+        self.patch(transport["refresh"], run=fail)
+        with self.assertRaises(subprocess.CalledProcessError):
+            transport["refresh"](self.new)
+        self.assertEqual(json.loads(self.active.read_text()), endpoints)
+
+    def test_cgroup_membership(self):
+        transport["member"]("tailscaled")
+        self.assertIn('get element inet vault tailscaled { "system.slice/tailscaled.service" }',
+                      self.calls[-1])
+        def absent(*args, **kwargs):
+            raise subprocess.CalledProcessError(1, args)
+        self.patch(transport["member"], run=absent)
+        with self.assertRaises(subprocess.CalledProcessError):
+            transport["member"]("tailscaled")
+
+    def test_wrong_cgroup(self):
+        for path in ("/other.slice/tailscaled.service", "/system.slice/nested/tailscaled.service",
+                     "/system.slice/other.service"):
+            self.group.write_text(f"0::{path}\n")
+            with self.assertRaises(ValueError):
+                transport["member"]("tailscaled")
+        self.assertEqual(self.calls, [])
+
+    def test_offline_install(self):
+        bootstrap["install"]()
+        self.assertEqual(self.policy.read_text(), "original policy")
+        action = next(i for i, c in enumerate(self.calls) if c.startswith("dpkg --install "))
+        self.assertIn("debconf-set-selections", self.calls[:action])
+        for name in self.debs:
+            self.assertIn(name, self.calls[action])
+        for name in ("ssh.service", "ssh.socket", "couchdb.service", "tailscaled.service",
+                     "epmd.service", "epmd.socket"):
+            self.assertTrue(any("mask" in c and name in c for c in self.calls[:action]))
+
+    def test_restore_policy_on_error(self):
+        def fail(*args, **kwargs):
+            if args[0] == "dpkg":
+                raise subprocess.CalledProcessError(1, args)
+        self.patch(bootstrap["install"], run=fail)
+        with self.assertRaises(subprocess.CalledProcessError):
+            bootstrap["install"]()
+        self.assertEqual(self.policy.read_text(), "original policy")
+        self.policy.unlink()
+        with self.assertRaises(subprocess.CalledProcessError):
+            bootstrap["install"]()
+        self.assertFalse(self.policy.exists())
+
+    def test_bad_deb(self):
+        (self.pkg / "debs/couchdb_1_amd64.deb").write_text("bad")
+        with self.assertRaises(ValueError):
+            bootstrap["install"]()
+        self.assertFalse(any(c.startswith("dpkg ") for c in self.calls))
+
+    def test_extra_deb(self):
+        self.write("opt/vault/debs/extra.deb", "bad")
+        with self.assertRaises(ValueError):
+            bootstrap["install"]()
+
+    def test_ineligible_ssh(self):
+        def offline(*args, **kwargs):
+            self.run_guest(*args, **kwargs)
+            return '{"BackendState": "NeedsLogin"}'
+        self.patch(transport["enable_ssh"], run=offline)
+        with self.assertRaises(ValueError):
+            transport["enable_ssh"]()
+        self.assertFalse(any("unmask" in c for c in self.calls))
+
+    def test_guard(self):
+        rules = (here / "guard.nft").read_text()
+        for hook in ("input", "output", "forward"):
+            self.assertRegex(rules, f"hook {hook} .*policy drop")
+        for name in ("tailscaled", "resolved", "timesyncd"):
+            self.assertIn(f"socket cgroupv2 level 2 @{name}", rules)
+        self.assertLess(rules.index("tcp dport 15984 drop"), rules.index('oifname "lo" accept'))
+        self.assertIn("DefaultDependencies=no", (here / "guard.service").read_text())
+        self.assertIn("NFTSet=cgroup:inet:vault:tailscaled", (here / "tailscaled.conf").read_text())
+
+    def test_configured_services(self):
+        system = self.root / "etc/systemd/system"
+        system.mkdir(parents=True)
+        (self.root / "etc/ssh/sshd_config.d").mkdir(parents=True)
+        bootstrap["configure"]()
+        for service in ("systemd-resolved", "systemd-timesyncd", "tailscaled", "ssh"):
+            dropin = (system / f"{service}.service.d/guard.conf").read_text()
+            self.assertIn("Requires=guard.service", dropin)
+            self.assertIn("After=guard.service", dropin)
+            if service != "ssh":
+                self.assertIn("NFTSet=cgroup:inet:vault:", dropin)
+                self.assertIn("transport member", dropin)
+        self.assertEqual([c for c in self.calls if "unmask" in c], ["systemctl unmask tailscaled.service"])
+        self.assertEqual(self.calls[-1], "systemctl enable --now tailscaled.service")
+
+
+unittest.main(argv=["transport"])
+PY

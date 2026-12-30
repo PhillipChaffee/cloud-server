@@ -1,0 +1,160 @@
+#!/usr/bin/python3 -I
+"""Load the early guest firewall and change only its destination sets online."""
+import fcntl
+from ipaddress import IPv4Address, IPv4Network
+import json
+import os
+from pathlib import Path
+from subprocess import check_output
+import sys
+
+ROOT = Path("/")
+HERE = Path(__file__).resolve().parent
+SERVICES = {"tailscaled": "tailscaled", "resolved": "systemd-resolved",
+            "timesyncd": "systemd-timesyncd"}
+CLOSE = "flush set inet vault metadata\n"
+
+
+def run(*args, data=None):
+    return check_output(args, input=data, text=True)
+
+
+def active():
+    return ROOT / "etc/vault/transport/active.json"
+
+
+def read(path):
+    obj = json.loads(path.read_text())
+    if not isinstance(obj, dict) or obj.keys() != {"https", "dns", "ntp"}:
+        raise ValueError("expected https, dns and ntp")
+    for hosts in obj.values():
+        if not isinstance(hosts, list) or not hosts:
+            raise ValueError("missing destinations")
+        for host in hosts:
+            if not isinstance(host, str) or not host.endswith("/32"):
+                raise ValueError("expected IPv4 host prefixes")
+            ip = IPv4Address(host[:-3])
+            if (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
+                    or ip.packed[0] == 0 or ip in IPv4Network("100.64.0.0/10")):
+                raise ValueError("invalid IPv4 destination")
+        if len(hosts) != len(set(hosts)):
+            raise ValueError("duplicate destination")
+    return obj
+
+
+def addresses(hosts):
+    return [host[:-3] for host in hosts]
+
+
+def batch(obj):
+    rules = CLOSE
+    for name, hosts in obj.items():
+        rules += f"flush set inet vault {name}\n"
+        rules += f"add element inet vault {name} {{ {', '.join(addresses(hosts))} }}\n"
+    return rules
+
+
+def configure(obj):
+    for service, section, key in (("resolved", "Resolve", "DNS"), ("timesyncd", "Time", "NTP")):
+        folder = ROOT / f"run/systemd/{service}.conf.d"
+        folder.mkdir(exist_ok=True, parents=True)
+        hosts = " ".join(addresses(obj[key.lower()]))
+        (folder / "90-vault.conf").write_text(
+            f"[{section}]\n{key}=\n{key}={hosts}\nFallback{key}=\n"
+            + ("Domains=~.\n" if key == "DNS" else ""))
+
+
+def boot():
+    rules = (HERE / "guard.nft").read_text() + "\n"
+    run("sysctl", "-qw", "net.ipv4.ip_forward=0", "net.ipv6.conf.all.forwarding=0")
+    run("nft", "-f", "-", data=rules)
+    if active().parent.exists() or (ROOT / "usr/sbin/tailscaled").exists():
+        obj = read(active())
+        configure(obj)
+        rules = batch(obj)
+    else:
+        rules = "add element inet vault metadata { 169.254.169.254 }\n"
+    run("nft", "-f", "-", data=rules)
+
+
+def update_services(obj, previous):
+    configure(obj)
+    changed = [service for key, service in (("dns", "systemd-resolved.service"),
+                                            ("ntp", "systemd-timesyncd.service"))
+               if previous and previous[key] != obj[key]]
+    if changed:
+        run("systemctl", "restart", *changed)
+
+
+def refresh(path, first=False):
+    obj = read(path)
+    saved = active()
+    previous = None if first else read(saved)
+    saved.parent.mkdir(exist_ok=True, mode=0o700)
+    pending = saved.with_suffix(".new")
+    try:
+        with pending.open("w") as stream:
+            json.dump(obj, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        run("nft", "-f", "-", data=batch(obj))
+        try:
+            update_services(obj, previous)
+            pending.replace(saved)
+        except Exception:
+            if previous:
+                run("nft", "-f", "-", data=batch(previous))
+                update_services(previous, obj)
+            raise
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def initialize():
+    run("systemctl", "is-active", "--quiet", "guard.service")
+    run("nft", "-f", "-", data=CLOSE)
+    if active().exists() or (ROOT / "usr/sbin/tailscaled").exists():
+        obj = read(active())
+        run("nft", "-f", "-", data=batch(obj))
+        configure(obj)
+    else:
+        refresh(ROOT / "etc/vault/endpoints.json", True)
+
+
+def member(name):
+    path = f"system.slice/{SERVICES[name]}.service"
+    if (ROOT / "proc/self/cgroup").read_text().strip() != "0::/" + path:
+        raise ValueError("unexpected service cgroup or depth")
+    run("nft", "get", "element", "inet", "vault", name, '{ "' + path + '" }')
+
+
+def enable_ssh():
+    status = json.loads(run("tailscale", "status", "--json"))
+    if status.get("BackendState") != "Running" or not status.get("TailscaleIPs"):
+        raise ValueError("enroll with Tailscale first")
+    run("systemctl", "is-active", "--quiet", "guard.service")
+    run("systemctl", "unmask", "ssh.service")
+    run("systemctl", "enable", "--now", "ssh.service")
+
+
+def main(args):
+    if os.geteuid() or HERE != Path("/opt/vault/host"):
+        sys.exit("installed guest only")
+    if len(args) == 2 and args[0] == "member":
+        return member(args[1])
+    with open("/run/vault-transport.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args == ["boot"]:
+            boot()
+        elif args == ["initialize"]:
+            initialize()
+        elif len(args) == 2 and args[0] == "refresh":
+            refresh(Path(args[1]))
+        elif args == ["enable-ssh"]:
+            enable_ssh()
+        else:
+            sys.exit("usage: transport refresh FILE | enable-ssh")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

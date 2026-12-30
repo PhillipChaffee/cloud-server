@@ -1,0 +1,94 @@
+#!/usr/bin/python3 -I
+"""First boot on the guarded, unenrolled clone."""
+import hashlib
+import json
+import os
+from pathlib import Path
+from subprocess import check_output
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path("/")
+
+
+def run(*args, data=None):
+    return check_output(args, input=data, text=True)
+
+
+def packages():
+    vault = ROOT / "opt/vault"
+    debs = vault / "debs"
+    files = json.loads((vault / "packages.lock.json").read_text())["offline"]
+    if ({f.name for f in debs.iterdir()} != {*files, "SHA256SUMS"}
+            or not {"couchdb", "tailscale"} <= {f.split("_")[0] for f in files}):
+        raise ValueError("wrong offline package set")
+    sums = ""
+    for name, digest in sorted(files.items()):
+        file = debs / name
+        if not name.endswith(".deb") or file.is_symlink() or not file.is_file():
+            raise ValueError("invalid package")
+        with file.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError("corrupt package")
+        sums += f"{digest}  {name}\n"
+    if (debs / "SHA256SUMS").read_text() != sums:
+        raise ValueError("wrong checksum list")
+    return sorted(debs / name for name in files)
+
+
+def install():
+    debs = packages()
+    run("systemctl", "mask", "ssh.socket", "ssh.service", "epmd.socket", "epmd.service",
+        "couchdb.service", "tailscaled.service")
+    policy = ROOT / "usr/sbin/policy-rc.d"
+    backup = policy.with_name("policy-rc.d.vault")
+    if os.path.lexists(backup):
+        raise ValueError("unresolved package policy backup")
+    if os.path.lexists(policy):
+        policy.rename(backup)
+    try:
+        policy.write_text("#!/bin/sh\nexit 101\n")
+        policy.chmod(0o755)
+        run("debconf-set-selections", data="couchdb couchdb/mode select none\n")
+        run("dpkg", "--install", *debs)
+    finally:
+        policy.unlink(missing_ok=True)
+        if os.path.lexists(backup):
+            backup.rename(policy)
+
+
+def configure():
+    system = ROOT / "etc/systemd/system"
+    for service, group in (("systemd-resolved", "resolved"), ("systemd-timesyncd", "timesyncd"),
+                           ("tailscaled", None), ("ssh", None)):
+        folder = system / f"{service}.service.d"
+        folder.mkdir(exist_ok=True)
+        if group:
+            text = ("[Unit]\nRequires=guard.service\nAfter=guard.service\n\n[Service]\n"
+                    f"NFTSet=cgroup:inet:vault:{group}\nExecStartPre=+{HERE}/transport member {group}\n")
+        elif service == "ssh":
+            text = "[Unit]\nRequires=guard.service tailscaled.service\nAfter=guard.service tailscaled.service\n"
+        else:
+            text = (HERE / "tailscaled.conf").read_text()
+        (folder / "guard.conf").write_text(text)
+    (ROOT / "etc/ssh/sshd_config.d/00-vault.conf").write_text((HERE / "sshd.conf").read_text())
+    run("systemctl", "daemon-reload")
+    run("systemctl", "restart", "systemd-resolved.service", "systemd-timesyncd.service")
+    run("systemctl", "unmask", "tailscaled.service")
+    run("systemctl", "enable", "--now", "tailscaled.service")
+
+
+def main():
+    if os.geteuid() or HERE != Path("/opt/vault/host"):
+        sys.exit("installed guest only")
+    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    run(HERE / "transport", "initialize")
+    marker = ROOT / "etc/vault/transport/installed"
+    if not marker.exists():
+        install()
+        marker.touch()
+    configure()
+
+
+if __name__ == "__main__":
+    main()
