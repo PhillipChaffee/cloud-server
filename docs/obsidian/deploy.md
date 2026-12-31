@@ -11,7 +11,8 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    console recovery, project isolation, quota, price and the approved Mac key.
    Confirm acceptance of a software-only snapshot in Germany. Never snapshot
    the running vault. Get approval for builder, image and clone costs.
-2. Use a clean reviewed checkout. Run from its root with `umask 077`. Use
+2. Use the [private directory layout](../layout.md) for `obsidian`.
+   Use a clean reviewed checkout. Run from its root with `umask 077`. Use
    absolute paths on encrypted storage outside Git and CI. Set `RUN` to a
    fresh 0700 directory and `STATE_FILE` to the stable private local state path.
    Export `TF_DATA_DIR` as a separate, stable, absolute 0700 directory
@@ -77,7 +78,9 @@ properties directly, without their outer response object.
 | --- | --- |
 | `image` | `GET /images/{image_id}`, including deletion status and protection |
 | `server_type` | Single CX23 object from `GET /server_types?name=cx23`, including [location availability](https://github.com/hetznercloud/hcloud-go/blob/main/hcloud/schema/server_type.go) |
-| `ssh_keys`, `servers`, `firewalls` | Arrays from `GET /ssh_keys`, `GET /servers`, `GET /firewalls` |
+| `ssh_keys` | Array from `GET /ssh_keys` |
+| `servers` | Array from `GET /servers` |
+| `firewalls` | Array from `GET /firewalls` |
 
 Add the following operator evidence to the same object. The offline check
 trusts this evidence. It cannot authenticate the token or reserve capacity.
@@ -161,7 +164,8 @@ Archive the creation JSON before reusing its path. Refresh inventory including
 the release record. Require exit code **0** from the follow-up plan.
 
 ```bash
-terraform -chdir=infra/obsidian plan -var-file="$RUN/vault.tfvars.json" -detailed-exitcode -out="$RUN/steady.plan"
+terraform -chdir=infra/obsidian plan -var-file="$RUN/vault.tfvars.json" \
+  -detailed-exitcode -out="$RUN/steady.plan"
 terraform -chdir=infra/obsidian show -json "$RUN/steady.plan" > "$RUN/plan.json"
 python3 tools/obsidian/release.py check "$RUN" steady
 ```

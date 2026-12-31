@@ -1,6 +1,12 @@
-# cloud-server-
+# cloud-server
 
-my cloud server setup
+Keep each independently managed deployment in its own Terraform root.
+Use the [repository and state layout](docs/layout.md) to find its build
+files, private state and recovery copies, or to add another deployment.
+
+| Deployment | Terraform | Image | Operations |
+| --- | --- | --- | --- |
+| Obsidian | [Configuration](infra/obsidian/) | [Packer](image/obsidian/) | [Guide](docs/obsidian/deploy.md) |
 
 ## Personal Obsidian sync
 
