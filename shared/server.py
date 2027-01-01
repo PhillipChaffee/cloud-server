@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT_STEMS = {"obsidian": "vault"}
+BRAIN_ACTIONS = ("status", "init", "new-run", "plan", "apply", "reconcile", "resume", "destroy")
 VERSION = "1.16.2"
 
 
@@ -337,8 +338,18 @@ class Deployment:
         print("Apply returned success. Check Proton Drive sync and verify a fresh steady plan.")
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="./server", description=__doc__, allow_abbrev=False)
+def dispatch():
+    parser = argparse.ArgumentParser(prog="./server", description=__doc__, allow_abbrev=False,
+                                     epilog="Brain: ./server ACTION brain [options]. Actions include "
+                                     + ", ".join(BRAIN_ACTIONS) + ". See brain/README.md.")
+    if len(sys.argv) >= 3 and sys.argv[2] == "brain":
+        if sys.argv[1] not in BRAIN_ACTIONS:
+            parser.error("unknown brain command")
+        sys.modules["server"] = sys.modules[__name__]
+        sys.path.insert(0, str(ROOT / "brain/tools"))
+        import driver
+        return driver.operate(sys.argv[1], sys.argv[3:])
+
     commands = parser.add_subparsers(dest="command", required=True)
     for action, help_text in [
         ("init", "initialize the local backend in the selected Proton Drive"),
@@ -352,18 +363,22 @@ def main():
         if action == "plan":
             command.add_argument("--mode", choices=("create", "steady", "refresh"), default="steady")
     args = parser.parse_args()
+    Deployment(args.service).operate(args)
+
+
+def main():
     if sys.version_info < (3, 11):
         sys.exit("Use Python 3.11 or later.")
     os.umask(0o077)
     try:
-        Deployment(args.service).operate(args)
+        dispatch()
     except Refused as exc:
         sys.exit(str(exc))
     except subprocess.CalledProcessError as exc:
         sys.exit(f"Command failed ({exc.returncode}). Preserve the run and reconcile before retrying.")
     except BlockingIOError:
         sys.exit("Another operation holds the local deployment lock.")
-    except (OSError, KeyError, ValueError, TypeError, EOFError, KeyboardInterrupt, RuntimeError):
+    except (OSError, KeyError, ValueError, TypeError, EOFError, KeyboardInterrupt, RuntimeError, subprocess.TimeoutExpired):
         sys.exit("Operation stopped. Check initialization, private paths and run files before continuing.")
 
 

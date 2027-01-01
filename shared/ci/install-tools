@@ -28,6 +28,10 @@ download https://releases.hashicorp.com/terraform/1.16.2/terraform_1.16.2_linux_
     0d17011f0c4664539b164b044903d04e296c86c13cb9f28040076c65cfb3985a
 unzip -q terraform_1.16.2_linux_amd64.zip terraform
 
+download https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz \
+    63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+tar -xzf age-v1.4.0-linux-amd64.tar.gz --strip-components=1 age/age age/age-keygen
+
 download https://releases.hashicorp.com/packer/1.16.3/packer_1.16.3_linux_amd64.zip \
     9d625866a239583652e6ea210234abfd6416a27459cd482e5a03a845b9726d6c
 unzip -q packer_1.16.3_linux_amd64.zip packer

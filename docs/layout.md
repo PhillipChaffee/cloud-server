@@ -5,6 +5,7 @@
 Per service isolate root, provider configuration, lock, credentials and
 state. Choose a stable name and one owner per resource.
 [Obsidian](../obsidian/) owns one server and firewall.
+[Brain](../brain/README.md) adds a project SSH key and a setup record.
 
 Use only needed folders. `infra/` holds Terraform and first boot,
 `image/` Packer and pins, `ops/` guest and policy, `tools/` Mac checks,
@@ -63,7 +64,15 @@ Proton encrypts synced copies. Local apps may read files.
 Use 0700 directories, 0600 files. Keep account paths, state and evidence
 outside Git and CI.
 
-## Run and verify changes
+## Brain state
+
+Use the same roots with `brain` in place of `obsidian`. The Mac keeps
+`active.json`, the installer and one `runs/<run-id>/tf-data/`.
+Drive holds the state and Terraform backup. Trials use
+`brain-trials/<trial-id>` under both roots. Keep `BRAIN_TRIAL` unset for
+a lasting brain. Use [brain recovery](../brain/README.md#resume-safely).
+
+## Run and verify Obsidian changes
 
 Use the [runner](../obsidian/docs/deploy.md) exclusively. Only plan/apply
 pass Terraform the token. Keep credentials, providers and plans local.

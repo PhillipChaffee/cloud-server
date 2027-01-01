@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ops=$(cd "$(dirname "$0")/../ops" && pwd)
+image=$(docker build --quiet -f - "$ops" <<'DOCKER'
+FROM ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    nftables iproute2 python3-yaml diffutils && useradd --system goosehub
+WORKDIR /opt/brain-setup
+COPY goose/config.yaml config/goose/config.yaml
+COPY goose/custom_providers/together.json config/goose/custom_providers/together.json
+COPY goose-serve.service scripts/vps/systemd/goose-serve.service
+COPY goose.nft check-gateway ./
+RUN sed -i 's/@GATEWAY@/100.90.80.70/g' goose.nft check-gateway config/goose/custom_providers/together.json && \
+    mkdir -p /data/goose /etc/systemd/system && cp -R config/goose /data/goose/config && \
+    cp scripts/vps/systemd/goose-serve.service /etc/systemd/system/
+DOCKER
+)
+docker run --rm --network none --cap-add NET_ADMIN -i "$image" python3 -IB - <<'PY'
+from contextlib import contextmanager
+import os
+import pwd
+import socket
+import subprocess
+
+uid = pwd.getpwnam("goosehub").pw_uid
+brain, gateway, peer = "100.90.80.20", "100.90.80.70", "100.90.80.71"
+public, ipv6 = "203.0.113.10", "2001:db8::10"
+
+@contextmanager
+def goose():
+    os.seteuid(uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+
+def rename_interface(old, new):
+    for command in ([old, "down"], [old, "name", new], [new, "up"]):
+        subprocess.run(["ip", "link", "set", *command], check=True)
+
+def tcp(host, port, expected, source=None):
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.create_server((host, port), family=family), goose():
+        try:
+            socket.create_connection((host, port), timeout=1, source_address=source).close()
+            result = True
+        except (ConnectionRefusedError, PermissionError, TimeoutError):
+            result = False
+        assert result == expected, (host, port, source)
+
+def udp(host, port, expected):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+        receiver.settimeout(0.2)
+        receiver.bind((host, port))
+        try:
+            with goose(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                client.sendto(b"probe", (host, port))
+            result = receiver.recv(5) == b"probe"
+        except (PermissionError, TimeoutError):
+            result = False
+        assert result == expected, (host, port)
+
+def reply(source):
+    with goose():
+        listener = socket.create_server((brain, 3284))
+    with listener, socket.create_connection((brain, 3284), timeout=1, source_address=(source, 0)) as client:
+        with goose(), listener.accept()[0] as server:
+            server.sendall(b"OK")
+        assert client.recv(2) == b"OK"
+
+rename_interface("lo", "tailscale0")
+for address in (brain, gateway, peer, public, ipv6, "100.90.80.21", "100.90.80.22"):
+    subprocess.run(["ip", "address", "add", address, "dev", "tailscale0"], check=True)
+
+for restricted in (False, True, True):
+    if restricted:
+        subprocess.run(["nft", "-f", "goose.nft"], check=True)
+        subprocess.run(["bash", "check-gateway", "--check-config"], check=True)
+    tcp(gateway, 3000, True)
+    tcp(peer, 3000, not restricted)
+    tcp(public, 443, not restricted)
+    tcp(gateway, 443, not restricted)
+    tcp(ipv6, 3000, not restricted)
+    tcp("127.0.0.53", 53, not restricted)
+    udp("127.0.0.53", 53, not restricted)
+    udp(gateway, 3000, not restricted)
+    tcp(peer, 3000, not restricted, ("100.90.80.22" if restricted else "100.90.80.21", 3284))
+    reply(peer)
+
+rename_interface("tailscale0", "lo")
+tcp(gateway, 3000, False)
+reply(brain)
+print("Gateway TCP and client replies passed. Other destinations, DNS and route fallback were blocked.")
+PY

@@ -1,0 +1,133 @@
+diff --git a/scripts/netboot.py b/scripts/netboot.py
+index a39aacc..1c0bd77 100644
+--- a/scripts/netboot.py
++++ b/scripts/netboot.py
+@@ -413,3 +413,3 @@ def prepare(run: Path, args: argparse.Namespace) -> Json:
+         profile = Path(tmp) / "base-profile"
+-        profile.write_bytes(autoinstall.release()["user-data"])
++        profile.write_bytes(autoinstall.release(args.gateway_ip)["user-data"])
+         subprocess.run([sys.executable, str(ROOT / "installer/ubuntu/render.py"), "--base-profile", str(profile),
+@@ -424,3 +424,3 @@ def prepare(run: Path, args: argparse.Namespace) -> Json:
+                   recipient=args.recipient, identity_file=str(identity), server_type="cpx42", location="hel1",
+-                  owner_ssh_public_key=public, seed_sha256=digest(seed))
++                  owner_ssh_public_key=public, seed_sha256=digest(seed), gateway_ip=args.gateway_ip)
+     reconcile(ledger, live, {})
+@@ -510,3 +510,3 @@ def review(run: Path, ledger: Json, ids: dict[str, int], destroy: bool) -> Json:
+               f"seed SHA-256 {ledger['seed_sha256']}")
+-    summary = [header, *lines]
++    summary = [header, f"Agent Gateway {ledger['gateway_ip']}:3000 via tailscale0", *lines]
+     if amount:
+@@ -565,3 +565,3 @@ def server_inputs(run: Path, ledger: Json, args: argparse.Namespace) -> tuple[ne
+         ts_authkey=netboot_credentials.required("TS_AUTHKEY", args.ts_authkey, args.ask_keys),
+-        together_api_key=netboot_credentials.required("TOGETHER_API_KEY", args.together_api_key, args.ask_keys))
++        together_api_key=netboot_credentials.required("BRAIN_GATEWAY_TOKEN", args.together_api_key, args.ask_keys))
+     require(mac_node() == node, "The Mac changed Tailscale accounts during setup.")
+@@ -742,3 +742,3 @@ def main() -> None:
+             cmd.add_argument("--ask-keys", action="store_true",
+-                             help="prompt in this terminal for missing Tailscale and Together keys")
++                             help="prompt in this terminal for missing Tailscale and Agent Gateway keys")
+             cmd.add_argument("--unlock-once", action="count", default=0,
+@@ -751,2 +751,3 @@ def main() -> None:
+                              help="keep one apply open through private Goose server verification")
++            cmd.add_argument("--gateway-ip", help="private Tailscale IPv4 address of Agent Gateway")
+             cmd.add_argument("--project", help="human display name of the project selected by HCLOUD_TOKEN")
+@@ -796,3 +797,3 @@ def main() -> None:
+             if args.action == "plan":
+-                require(not any((args.project, args.run_id, args.ssh_public_key, args.identity, args.recipient,
++                require(not any((args.project, args.gateway_ip, args.run_id, args.ssh_public_key, args.identity, args.recipient,
+                                  args.through_server)),
+diff --git a/scripts/netboot_credentials.py b/scripts/netboot_credentials.py
+index bbb00f5..80962f1 100644
+--- a/scripts/netboot_credentials.py
++++ b/scripts/netboot_credentials.py
+@@ -12,3 +12,3 @@ PROMPTS = {
+                   "Enable Ephemeral for a temporary trial. Leave it off for a permanent brain.",
+-    "TOGETHER_API_KEY": "Enter the API key for your Together project. Keep your Goose pairing key separate.",
++    "BRAIN_GATEWAY_TOKEN": "Enter the brain-only Agent Gateway token. Never enter a provider key.",
+ }
+@@ -21,7 +21,5 @@ def checked(name: str, value: str) -> str:
+         return value
+-    if name == "TOGETHER_API_KEY" and not re.match(r"(?:tskey-|tgo_|gh[pousr]_|github_pat_|glpat-|sk-)", value):
+-        body = value.removeprefix("tgp_v1_")
+-        if re.fullmatch(r"[A-Za-z0-9._=-]{16,}", body) and re.search(r"[A-Za-z0-9]", body):
+-            return value
+-    raise SystemExit("Invalid TS_AUTHKEY." if name == "TS_AUTHKEY" else "Invalid TOGETHER_API_KEY.")
++    if name == "BRAIN_GATEWAY_TOKEN" and re.fullmatch(r"bg_[0-9a-f]{64}", value):
++        return value
++    raise SystemExit("Invalid TS_AUTHKEY." if name == "TS_AUTHKEY" else "Invalid BRAIN_GATEWAY_TOKEN.")
+
+@@ -30,3 +28,3 @@ def ask(name: str) -> str:
+     if sys.platform != "darwin" or name not in PROMPTS:
+-        raise SystemExit("Use the owner's Mac for a private Tailscale or Together prompt.")
++        raise SystemExit("Use the owner's Mac for a private Tailscale or Agent Gateway prompt.")
+     return checked(name, mac_prompt.hidden_input(PROMPTS[name] + " (hidden) "))
+@@ -35,3 +33,3 @@ def ask(name: str) -> str:
+ def take(args: argparse.Namespace) -> None:
+-    together = os.environ.pop("TOGETHER_API_KEY", None)
++    together = os.environ.pop("BRAIN_GATEWAY_TOKEN", None)
+     enrollment = os.environ.pop("TS_AUTHKEY", None)
+diff --git a/scripts/netboot_guest_setup.py b/scripts/netboot_guest_setup.py
+index ba2bd38..9dcdd5a 100644
+--- a/scripts/netboot_guest_setup.py
++++ b/scripts/netboot_guest_setup.py
+@@ -18,3 +18,3 @@ def main() -> None:
+     # leftover password, extra data or truncation before starting any script.
+-    frame = re.fullmatch(rb"TOGETHER_API_KEY=([A-Za-z0-9._=-]*)\n", sys.stdin.buffer.read())
++    frame = re.fullmatch(rb"BRAIN_GATEWAY_TOKEN=([A-Za-z0-9._=-]*)\n", sys.stdin.buffer.read())
+     if not frame:
+diff --git a/scripts/netboot_install.py b/scripts/netboot_install.py
+index 880c0f0..7dd1552 100644
+--- a/scripts/netboot_install.py
++++ b/scripts/netboot_install.py
+@@ -94,3 +94,3 @@ def complete(run: Path, ledger: Ledger, inputs: Inputs, refresh: Refresh, lock_f
+     credentials.checked("TS_AUTHKEY", inputs.ts_authkey)
+-    credentials.checked("TOGETHER_API_KEY", inputs.together_api_key)
++    credentials.checked("BRAIN_GATEWAY_TOKEN", inputs.together_api_key)
+     require(inputs.backup.is_absolute() and not inputs.backup.resolve().is_relative_to(run.resolve())
+diff --git a/scripts/netboot_postboot.py b/scripts/netboot_postboot.py
+index f18a03a..a2ced46 100644
+--- a/scripts/netboot_postboot.py
++++ b/scripts/netboot_postboot.py
+@@ -298,3 +298,3 @@ def finish_setup(ip: str, pin: str, public: Path, password: str, facts: Json, ap
+             "The original first-boot service is still active. Finish or exit its private prompt.")
+-    key = "" if api_key is None else credentials.checked("TOGETHER_API_KEY", api_key)
++    key = "" if api_key is None else credentials.checked("BRAIN_GATEWAY_TOKEN", api_key)
+     guard = Path(__file__).with_name("netboot_guest_setup.py").read_text()
+@@ -304,3 +304,3 @@ def finish_setup(ip: str, pin: str, public: Path, password: str, facts: Json, ap
+     def attempt(value: str) -> int:
+-        frame = (password + "\nTOGETHER_API_KEY=" + value + "\n").encode()
++        frame = (password + "\nBRAIN_GATEWAY_TOKEN=" + value + "\n").encode()
+         return subprocess.run(pinned_ssh(ip, pin, public, command), input=frame, env=goose_server.child_env(),
+@@ -310,4 +310,4 @@ def finish_setup(ip: str, pin: str, public: Path, password: str, facts: Json, ap
+     if status == 78 and api_key is None and ask_key:
+-        status = attempt(credentials.ask("TOGETHER_API_KEY"))
+-    require(status != 78, "Supply TOGETHER_API_KEY privately or use --ask-key for this step.")
++        status = attempt(credentials.ask("BRAIN_GATEWAY_TOKEN"))
++    require(status != 78, "Supply BRAIN_GATEWAY_TOKEN privately or use --ask-key for this step.")
+     require(status == 0, "Private setup stopped. Check the guest and first-boot service before retrying.")
+diff --git a/skills/setup-hetzner-brain/scripts/autoinstall.py b/skills/setup-hetzner-brain/scripts/autoinstall.py
+index 038ebe5..f2d7cd7 100644
+--- a/skills/setup-hetzner-brain/scripts/autoinstall.py
++++ b/skills/setup-hetzner-brain/scripts/autoinstall.py
+@@ -33,3 +33,3 @@ def public_key() -> str | None:
+
+-def release() -> dict[str, bytes]:
++def release(gateway_ip: str) -> dict[str, bytes]:
+     # No template variables from the environment or unreviewed checkout files.
+@@ -38,3 +38,5 @@ def release() -> dict[str, bytes]:
+         sys.exit("Brain archive checksum mismatch. Replace the skill with a trusted release.")
+-    script = (HERE / "stage.sh").read_text().replace("@@SHA@@", ARCHIVE_SHA)
++    import gateway
++    archive = gateway.bundle(archive, gateway_ip)
++    script = (HERE / "stage.sh").read_text().replace("@@SHA@@", digest(archive))
+     key_data = public_key()
+diff --git a/skills/setup-hetzner-brain/scripts/first-boot.sh b/skills/setup-hetzner-brain/scripts/first-boot.sh
+index e355bf1..9d7ae2a 100644
+--- a/skills/setup-hetzner-brain/scripts/first-boot.sh
++++ b/skills/setup-hetzner-brain/scripts/first-boot.sh
+@@ -20,4 +20,4 @@ apt=(apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3)
+ "${apt[@]}" update --error-on=any
+-"${apt[@]}" install -y ca-certificates curl jq openssl ufw python3-yaml
++"${apt[@]}" install -y ca-certificates curl jq openssl ufw nftables python3-yaml
+
+ ufw default deny incoming

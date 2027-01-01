@@ -12,6 +12,13 @@ packer_cache/
 .packer.d/
 *.pem
 *.key
+*.age
+*.agekey
+tf-data/
+ledger.json
+active.json
+inputs.json
+id_ed25519*
 *.p12
 *.crt
 .env*

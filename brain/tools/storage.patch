@@ -1,0 +1,45 @@
+diff --git a/scripts/netboot.py b/scripts/netboot.py
+index a39aacc..761e84f 100644
+--- a/scripts/netboot.py
++++ b/scripts/netboot.py
+@@ -443,4 +443,3 @@ def setup_module(run: Path, ledger: Json) -> None:
+         require(path.is_file() and not path.is_symlink() and
+-                (path.name in MODULE_FILES or path.name in ("terraform.tfstate", "terraform.tfstate.backup",
+-                                                            ".terraform.tfstate.lock.info")),
++                path.name in MODULE_FILES,
+                 "Unexpected file or state lock in the Terraform workspace.")
+@@ -456,9 +455,3 @@ def setup_module(run: Path, ledger: Json) -> None:
+             "The recorded immutable Terraform inputs changed.")
+-    # Terraform validates the current platform's installed provider against the lock
+-    # without contacting the registry. A partial extraction can leave its directory.
+-    try:
+-        tf(run, "validate", "-no-color")
+-    except SystemExit:
+-        tf(run, "init", "-input=false", "-lockfile=readonly", "-no-color")
+-        tf(run, "validate", "-no-color")
++    tf(run, "validate", "-no-color")
+
+@@ -468,3 +461,3 @@ def inspect_run(run: Path, ledger: Json, allow_import: bool) -> dict[str, int]:
+     # is diagnostic metadata and can survive the process which held the lock.
+-    state_path = run / "terraform/terraform.tfstate"
++    state_path = Path(os.environ["CLOUD_SERVER_BRAIN_STATE"])
+     fd = os.open(state_path, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+@@ -633,3 +626,3 @@ def operate(action: str, args: argparse.Namespace, run: Path, ledger: Json) -> N
+     selecting = action == "plan" or (action == "destroy" and not args.approve)
+-    ids = inspect_run(run, ledger, selecting or action == "status")
++    ids = inspect_run(run, ledger, action == "status")
+     if action == "status":
+@@ -800,3 +793,3 @@ def main() -> None:
+         else:
+-            require(args.action == "plan" and set(p.name for p in run.iterdir()) == {"run.lock"},
++            require(args.action == "plan" and set(p.name for p in run.iterdir()) == {"run.lock", "terraform", "tf-data"},
+                     "Select an empty private directory for the first plan.")
+diff --git a/scripts/netboot_session.py b/scripts/netboot_session.py
+index 9a28252..359fcf1 100644
+--- a/scripts/netboot_session.py
++++ b/scripts/netboot_session.py
+@@ -182,3 +182,3 @@ def apply(command: list[str], env: dict[str, str], run: Path, run_id: str,
+     output = bytearray()
+-    state = run / "terraform/terraform.tfstate"
++    state = Path(os.environ["CLOUD_SERVER_BRAIN_STATE"])
+     process = None

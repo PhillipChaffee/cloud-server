@@ -1,0 +1,15 @@
+{
+  "name": "together",
+  "engine": "openai",
+  "display_name": "Together via Agent Gateway",
+  "api_key_env": "BRAIN_GATEWAY_TOKEN",
+  "base_url": "http://@GATEWAY@:3000/v1/chat/completions",
+  "models": [
+    {
+      "name": "zai-org/GLM-5.3-Flash",
+      "context_limit": 1048576
+    }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}

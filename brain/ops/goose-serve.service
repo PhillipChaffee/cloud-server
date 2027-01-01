@@ -1,0 +1,32 @@
+[Unit]
+Description=Goose Desktop private backend
+Wants=tailscaled.service network-online.target
+After=tailscaled.service network-online.target
+
+[Service]
+User=goosehub
+Group=goosehub
+WorkingDirectory=/data/goose
+Environment=HOME=/data/goose
+Environment=GOOSE_PATH_ROOT=/data/goose
+Environment=GOOSE_DISABLE_KEYRING=1
+Environment=GOOSE_TELEMETRY_OFF=1
+EnvironmentFile=/etc/personal-ai/provider.env
+EnvironmentFile=/etc/personal-ai/pairing.env
+ExecStartPre=+/usr/local/libexec/personal-ai-storage
+ExecStartPre=+/usr/sbin/nft -f /opt/brain-setup/scripts/goose.nft
+ExecStart=/bin/bash -ec 'ip="$$(/usr/bin/tailscale ip -4 | head -n1)"; test -n "$$ip"; exec /usr/local/bin/goose serve --platform desktop --host "$$ip" --port 3284 --tls'
+Restart=always
+RestartSec=5s
+UMask=0077
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/data/goose
+InaccessiblePaths=-/data/herdr -/run/systemd/resolve -/run/dbus/system_bus_socket
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+PrivateTmp=true
+NoNewPrivileges=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
