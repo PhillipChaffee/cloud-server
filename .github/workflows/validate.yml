@@ -1,0 +1,82 @@
+name: Validate
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHECKPOINT_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install verified release binaries
+        run: bash shared/ci/install-tools
+
+      - name: Check for secrets and tracked private files
+        run: |
+          gitleaks git --log-opts=HEAD --no-banner --redact=100
+          tracked=$(git ls-files --cached --ignored --exclude-per-directory=.gitignore)
+          if [[ -n "$tracked" ]]; then
+            echo 'Found tracked files covered by .gitignore. Check for state, plans or credentials.'
+            exit 1
+          fi
+
+      - name: Lint workflows and shell scripts
+        run: |
+          actionlint
+          shellcheck server shared/ci/install-tools obsidian/tests/{image,transport}
+
+      - name: Lint Markdown
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          config: shared/ci/.markdownlint-cli2.jsonc
+          globs: '**/*.md'
+
+      - name: Check local links and headings
+        run: git ls-files -z '*.md' | xargs -0 lychee --offline --include-fragments=anchor-only --no-progress
+
+      - name: Validate Terraform with a mock provider
+        env:
+          TF_DATA_DIR: ${{ runner.temp }}/terraform-data
+          HCLOUD_ENDPOINT: http://127.0.0.1:1/v1
+        run: |
+          terraform -chdir=obsidian/infra fmt -check -recursive
+          terraform -chdir=obsidian/infra init -input=false -backend=false -lockfile=readonly
+          terraform -chdir=obsidian/infra validate
+          terraform -chdir=obsidian/infra test -filter=tests/server.tftest.hcl
+
+      - name: Validate Packer with disposable inputs
+        env:
+          HCLOUD_ENDPOINT: http://127.0.0.1:1/v1
+          HETZNER_ENDPOINT: http://127.0.0.1:1/v1
+        run: |
+          packer fmt -check obsidian/image
+          packer init obsidian/image
+          fixture=$(mktemp -d "$RUNNER_TEMP/packer.XXXXXXXX")
+          echo '{"base_image_id":"1","build_firewall_id":"2","revision":"0123456789ab"}' > "$fixture/build.json"
+          python3 -B obsidian/tools/bake.py prepare "$fixture"
+          HCLOUD_TOKEN=offline packer validate -var-file="$fixture/build.pkrvars.hcl" obsidian/image
+
+      - name: Run offline management and Obsidian tests
+        run: |
+          python3 -Ic 'import sys; sys.exit("Python 3.11+ required" if sys.version_info < (3, 11) else 0)'
+          python3 -B -m unittest discover -s shared/tests
+          python3 -B -m unittest discover -s obsidian/tests
+          bash obsidian/tests/image
+          bash obsidian/tests/transport
+          python3 -IB obsidian/tests/database
