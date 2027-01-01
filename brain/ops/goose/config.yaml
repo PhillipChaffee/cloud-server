@@ -1,0 +1,13 @@
+GOOSE_PROVIDER: together
+GOOSE_MODEL: zai-org/GLM-5.3-Flash
+
+# Desktop uses the remote hub for chat. Coding happens under a different user.
+extensions:
+  apps:
+    type: platform
+    name: apps
+    enabled: false
+  developer:
+    type: builtin
+    name: developer
+    enabled: false

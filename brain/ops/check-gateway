@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+[[ $# == 1 && $1 == --check-config ]]
+cd /opt/brain-setup
+config=/data/goose/config
+cmp -s config/goose/custom_providers/together.json "$config/custom_providers/together.json"
+python3 -I - "$config/config.yaml" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as f:
+    cfg = yaml.safe_load(f)
+provider = cfg.get("active_provider", cfg.get("GOOSE_PROVIDER"))
+options = cfg.get("providers", {}).get(provider, {})
+if (provider != "together" or options.get("model", cfg.get("GOOSE_MODEL")) != "zai-org/GLM-5.3-Flash"
+        or options.get("enabled", True) is not True or options.get("configured", True) is not True):
+    sys.exit(1)
+PY
+cmp -s scripts/vps/systemd/goose-serve.service /etc/systemd/system/goose-serve.service
+nft list chain inet brain output | grep -F 'jump inference' >/dev/null
+nft list chain inet brain inference | grep -F 'oifname "tailscale0" ip daddr @GATEWAY@ tcp dport 3000 accept' >/dev/null
+nft list chain inet brain inference | grep -F 'reject' >/dev/null

@@ -1,0 +1,12 @@
+destroy table inet brain
+table inet brain {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid "goosehub" jump inference
+    }
+    chain inference {
+        ct direction reply ct state established tcp sport 3284 accept
+        oifname "tailscale0" ip daddr @GATEWAY@ tcp dport 3000 accept
+        counter reject
+    }
+}
