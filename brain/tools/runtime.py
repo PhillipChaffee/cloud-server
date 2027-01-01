@@ -1,4 +1,3 @@
-"""Resolve the reviewed brain installer once. Recheck it offline before every use."""
 import hashlib
 import os
 from pathlib import Path

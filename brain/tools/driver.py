@@ -1,4 +1,3 @@
-"""Bind the pinned netboot lifecycle to one private run and one Proton state."""
 import argparse
 import hashlib
 import json

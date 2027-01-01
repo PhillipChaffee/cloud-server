@@ -1,4 +1,3 @@
-"""Private, synthetic ACP check for the disposable brain trial launcher only."""
 from contextlib import ExitStack, contextmanager
 import hashlib
 import hmac

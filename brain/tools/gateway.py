@@ -1,4 +1,3 @@
-"""Build the public netboot payload for exactly one private inference destination."""
 import gzip
 import io
 import ipaddress

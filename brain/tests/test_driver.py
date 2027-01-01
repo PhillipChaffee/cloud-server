@@ -1,4 +1,3 @@
-"""Drive ./server in an empty home with no access to the cloud or the user's tools."""
 import fcntl
 import json
 import os
