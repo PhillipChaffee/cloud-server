@@ -12,6 +12,8 @@ Recover [Terraform state](docs/terraform-state-recovery.md),
 
 [Run a disposable trial or operate the private Goose brain](brain/README.md).
 
+To add a service, use [`$add-cloud-service`](.agents/skills/add-cloud-service/SKILL.md).
+
 ## Testing
 
 Use Python 3.11+ and Terraform 1.16.2 from the root.

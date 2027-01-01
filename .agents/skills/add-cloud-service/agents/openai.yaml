@@ -1,0 +1,4 @@
+interface:
+  display_name: "Add a cloud service"
+  short_description: "Add and test a new service in cloud-server"
+  default_prompt: "Use $add-cloud-service to add a new service to cloud-server and test it locally."
