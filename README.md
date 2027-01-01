@@ -1,35 +1,35 @@
 # cloud-server
 
-Manage each service from one directory. Each Terraform root has independent
-state in the operator's Proton Drive. [Set up the Mac and locate the state](docs/layout.md)
-before using [`./server`](server).
+Each service has its own Terraform state in Proton Drive.
+[Set up the Mac](docs/layout.md) before using [`./server`](server).
 
-| Service | Terraform | Image | Operations | Runbook |
-| --- | --- | --- | --- | --- |
-| [Obsidian](obsidian/) | [Configuration](obsidian/infra/) | [Packer](obsidian/image/) | [Guest files](obsidian/ops/) | [Deploy](obsidian/docs/deploy.md) |
+[Obsidian](obsidian/) owns its [Terraform](obsidian/infra/),
+[Packer image](obsidian/image/) and [guest files](obsidian/ops/).
+
+For incidents, start with [Terraform state](docs/terraform-state-recovery.md),
+[a lost device](obsidian/docs/replace-device.md) or
+[server restore](obsidian/docs/recovery.md).
 
 ## Operating a service
 
-Run `./server --help` at the repository root. Only registered services can
-run. The commands take the service name as their second argument.
+From the root, run `./server --help`. Use registered service names only.
 
-| Command | Effect |
+| Command from the root | Effect |
 | --- | --- |
-| `./server status obsidian` | Inspect local paths and state without contacting Hetzner. |
-| `./server init obsidian` | Initialize the private directories and locked Terraform provider. |
-| `./server new-run obsidian` | Print a new private directory for a build or plan. |
-| `./server plan obsidian` | Check for zero changes using the inputs in `RUN`. |
-| `./server plan obsidian --mode create` | Prepare the first deployment for review. |
-| `./server plan obsidian --mode refresh` | Prepare a change to firewall destinations only. |
-| `./server apply obsidian` | Recheck the saved plan and require interactive confirmation before changing resources. |
+| `./server status obsidian` | Check paths and state locally, without Hetzner |
+| `./server init obsidian` | Set up private directories and the locked provider |
+| `./server new-run obsidian` | Print a fresh private build or plan directory |
+| `./server plan obsidian` | Expect zero changes with inputs from `RUN` |
+| `./server plan obsidian --mode create` | Review first deployment |
+| `./server plan obsidian --mode refresh` | Plan firewall destination changes only |
+| `./server apply obsidian` | Recheck saved plan and require interactive confirmation |
 
-Plans query the configured project. Follow the [release gates](obsidian/docs/deploy.md)
-before planning a change. Building the image, deploying, enrolling devices
-and migrating real notes each require separate approval.
+Plans contact the project. Follow the [release gates](obsidian/docs/deploy.md)
+first. Get separate approval to build, deploy, enroll and migrate.
 
 ## Testing
 
-Run from the repository root with Python 3.11+ and Terraform 1.16.2.
+Run at the root with Python 3.11+ and Terraform 1.16.2.
 
 ```bash
 python3 -B -m unittest discover -s shared/tests
@@ -39,18 +39,17 @@ bash obsidian/tests/transport
 python3 -IB obsidian/tests/database
 ```
 
-The [pull request checks](.github/workflows/validate.yml) also scan Git
-history, lint workflows, shell and Markdown, check local links, run Terraform
-tests with a mock provider and validate Packer with synthetic inputs.
-They require no project token, access to operator files or deployment.
+[CI](.github/workflows/validate.yml) also scans history, lints workflows,
+shell and Markdown, checks links, mocks Terraform and validates Packer
+with synthetic inputs. It needs no project token, operator files or deployment.
 
 ## Obsidian commissioning
 
-Start with the [offline tests](obsidian/tests/) and
-[synthetic migration rehearsal](obsidian/tests/migration.md).
+Start with [offline checks](obsidian/tests/) and the
+[migration rehearsal](obsidian/tests/migration.md).
 
 1. [Build and deploy](obsidian/docs/deploy.md)
 2. [Restrict access](obsidian/docs/access.md)
-3. [Enroll devices with synthetic data](obsidian/docs/enrollment.md)
-4. [Prove recovery](obsidian/docs/recovery.md)
-5. [Migrate one verified Mac copy](obsidian/docs/migration.md)
+3. [Enroll with synthetic data](obsidian/docs/enrollment.md)
+4. [Prove automatic backup recovery](obsidian/docs/recovery.md)
+5. [Migrate a verified Mac copy](obsidian/docs/migration.md)
