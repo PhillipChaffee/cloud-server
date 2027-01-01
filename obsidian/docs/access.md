@@ -1,116 +1,89 @@
 # Commission private access
 
-Pass the [deployment gates](deploy.md) including a steady plan and clone
-isolation tests. Require separate owner approval for account changes and
-enrollment. Use synthetic data through restore. Keep identities, policy
-versions, addresses, fingerprints, login URLs and evidence private on encrypted
-storage outside Git and CI. Stop on drift or missing evidence.
+Pass [deployment](deploy.md), steady plan and clone isolation.
+Get separate owner approvals for account changes and enrollment.
+Encrypt records outside Git and CI. Stop on drift or gaps.
 
 ## Prepare both policy drafts
 
-1. Privately save the full current policy and inventory. Verify device approval
-   is on. Independently match device IDs and both Tailscale addresses to
-   owner-approved devices. Review approvals, tag assignments, privileged admins
-   and preauthorized keys. Reserve `tag:vault` for this guest alone with the
-   owner as sole explicit tag owner.
-2. Merge the [synthetic Mac-only example](../ops/policy.example.hujson) into a
-   private copy. Use the real owner and individual IPv4 and IPv6 aliases
-   (suffix `6`). Preserve unrelated access and tests. Replace peer → service
-   with an existing unrelated permission and its tests. Never add access for
-   this control or install the example wholesale. Revoke stale addresses before
-   device removal or reuse.
-3. Permissions add up. Remove overlaps across all ACLs and grants both ways.
-   Check default allow, wildcards, groups, user identities, address ranges, IP
-   sets, tags, shared access and indirect paths to the AI host. Permit only
-   listed inbound TCP. Exclude guest-initiated access, Funnel capabilities,
-   Tailscale SSH, extra tags, route approvals, subnet routing and exit nodes.
-   Device access covers all apps.
-4. In the sync draft only, append this grant to `grants`. Move `tag:vault:443`
-   from `deny` to `accept` in all four phone tests. Keep SSH and both backend
-   ports denied.
+1. Save policy and inventory privately. Require device approval. Audit
+   approvals, admins, tags and preauthorized keys. Independently verify
+   approved IDs and both IPs. Reserve `tag:vault` for guest.
+2. Merge [Mac-only rules](../ops/policy.example.hujson) privately. Name
+   owner alone as tag owner. Use individual IP aliases (IPv6 suffix `6`).
+   Preserve unrelated rules and tests. Use an existing peer-service grant
+   as control. Never add one or install wholesale. Revoke stale IPs before
+   removal or reuse.
+3. Remove overlapping ACLs and grants both ways including default allow,
+   wildcards, users, groups, ranges, IP sets, tags, shares and indirect AI
+   paths. Allow only listed inbound TCP across apps. Exclude guest initiation,
+   Funnel, Tailscale SSH, extra tags, route approvals, subnets and exit nodes.
+4. For sync move only `tag:vault:443` from `deny` to `accept` in all
+   four phone tests. Keep SSH and backends denied. Append to `grants`.
 
 ```json
 {"src":["ios","ios6","android","android6"],"dst":["tag:vault"],"ip":["tcp:443"]}
 ```
 
-Run [merged policy checks](../tests/access.md) on both unsaved drafts. After
-all pass and the owner reviews both, save **only the Mac-only draft**. Read
-back the effective policy.
-
-Enable MagicDNS and HTTPS once the owner accepts public disclosure of the full
-neutral machine and tailnet DNS name in
-[certificate transparency logs](https://tailscale.com/kb/1153/enabling-https).
-Check for name collisions before requesting a certificate.
+[Validate](../tests/access.md) both unsaved drafts with owner review.
+Save and verify **Mac-only**. Enable MagicDNS and HTTPS after owner accepts
+[public logging](https://tailscale.com/kb/1153/enabling-https) of full neutral
+machine and tailnet DNS name. Check collisions before issue.
 
 ## Enroll at the console
 
-Verify the server ID. Use the owner's protected Hetzner Console password reset
-and VNC. Never record passwords or login URLs.
-
-Check `/etc/vault/ready`, `guard.service`, `nft list table inet vault`, closed
-metadata, matching destination sets and masked SSH service and socket. Require
-fresh unenrolled Linux Tailscale 1.106.6, no Serve or Funnel configuration,
-forwarding off and no public ingress. Run as root.
+Repeat deployment's server ID and owner VNC reset checks.
+Never record passwords or login URLs. Require `/etc/vault/ready`,
+`guard.service`, matching `nft list table inet vault` sets, blocked metadata,
+masked SSH service and socket, fresh unenrolled Linux Tailscale 1.106.6
+and no Serve, Funnel, forwarding or public ingress.
 
 ```bash
 tailscale up --advertise-tags=tag:vault --ssh=false --accept-routes=false --netfilter-mode=off
 ```
 
-Complete interactive login privately on the Mac. Approve only the pending
-device verified against VNC. Check Running, both IPs, sole tag, actual neutral
-DNS name and no advertised routes or exit node. Recheck assigned addresses
-against policy, including rules bypassing tag tests.
-
-Device approval controls enrollment. Tailscale policy selects peers. The guest
-guard allows tailnet TCP 22 and 443 by interface and address range. It cannot
-identify the Mac.
+Log in privately on Mac. Approve only VNC-matched pending node.
+Verify Running, both IPs against policy including tag bypasses, sole tag,
+neutral MagicDNS `sync_fqdn`, no advertised routes or exit node. Guard checks
+interface and range. Policy selects peers.
 
 ```bash
 /opt/vault/host/transport enable-ssh
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-Pin the Ed25519 fingerprint from VNC. From the approved Mac, try
-`ssh -o HostKeyAlgorithms=ssh-ed25519 vaultops@"$sync_fqdn"` with the actual
-MagicDNS name. Reject mismatches and changed pins. Require `sudo -n id -u` to
-return 0, no forwarding and a second independent login.
+Pin VNC Ed25519 on approved Mac. Omit final DNS dot.
+Run `ssh -o HostKeyAlgorithms=ssh-ed25519 vaultops@"$sync_fqdn"`.
+Reject changed or mismatched pins. Require `sudo -n id -u` returning 0,
+no forwarding and independent second login.
 
-Even on failure, run `passwd -l root` and verify the lock with `passwd -S root`
-before VNC logout. Halt on failure. Retain owner reset access. Never open
-public SSH.
+Even on failure run `passwd -l root` and verify with `passwd -S root`
+before VNC logout.
+Keep reset access. Never open public SSH.
 
 ## Publish and hand off
 
-Require authenticated database readiness, CouchDB confined to its own loopback
-(5984) and only the socket on host 127.0.0.1:15984. Compare namespaces,
-interfaces, routes and listeners using `lsns -t net`, `ss -lntp` and
-`nsenter -t PID -n` with CouchDB's main PID. Verify ordinary host processes
-cannot reach either port. Pass [database lab](../tests/database) isolation and
-restart tests on a matching disposable clone. Never inject faults here.
-
-After isolation and Mac SSH pass, run on the guest.
+Require Mac SSH and authenticated readiness. Run [restart and isolation tests](../tests/database)
+only on matching disposable clone. Compare guest namespaces, interfaces,
+routes and listeners with `lsns -t net`, `ss -lntp` and `nsenter -t PID -n`
+using CouchDB's main PID. Require only isolated loopback CouchDB 5984 and
+host socket 127.0.0.1:15984, both inaccessible to ordinary host processes.
 
 ```bash
 sudo tailscale serve --bg --https=443 http://127.0.0.1:15984
 sudo tailscale serve status
 ```
 
-After the first request, verify the bridge shares CouchDB's network namespace,
-separate from the host. Run the Mac-only live matrix and reboot checks. If
-unsafe, stop Serve with `sudo tailscale serve --https=443 off`.
-
-After Mac-only acceptance, share the verified `sync_fqdn` privately with the
-Mac for [initial enrollment](enrollment.md). Use the exact DNS name without
-trailing dot, scheme, path or port. Keep both phones denied until the Mac syncs
-as a member and the temporary administrator is removed and proved denied,
-including its prior session.
-
-Only then get separate approval for phone sync. Rebase the sync draft on
-current policy. Rerun both unsaved validations, save and verify the sync
-policy, then repeat all checks. On failure, remove the phone grant, restore
-Mac-only tests, terminate existing connections and recheck. Share `sync_fqdn`
-privately with phones only after sync acceptance.
+1. After first request verify shared isolated bridge/CouchDB namespace.
+   Pass Mac-only checks through reboot.
+   If unsafe run `sudo tailscale serve --https=443 off`.
+2. Give Mac `sync_fqdn` privately. Complete [enrollment](enrollment.md)
+   through member sync, admin removal and password/cookie denial.
+   Keep phones denied.
+3. Get separate phone approval. Refresh sync draft. Revalidate both unsaved.
+   Save sync, verify and retest before sharing `sync_fqdn` privately.
+   On failure restore Mac-only grants and tests, end sessions and retest.
 
 ## Maintain relay and certificate access
 
-See [daily checks and firewall updates](relay-and-certificate.md).
+[Daily checks](relay-and-certificate.md)

@@ -1,53 +1,39 @@
 # Remove or replace a lost or retired device
 
-Deny the Tailscale node first. Withdraw approval, remove only its two
-source aliases from vault grants and end existing connections. Set policy
-tests for both addresses to deny every vault port.
-[Verify denial](../tests/access.md) over IPv4 and IPv6 and confirm
-remaining access. Preserve unsynced edits if safe. For a lost
-Mac use trusted console recovery and a separately approved replacement
-admin path. Never grant a phone SSH.
+Withdraw old Tailscale node approval first. Remove its two vault grant
+aliases. Close sessions. Set policy tests to deny both IPs on all vault ports.
+[Check drops and survivors](../tests/access.md). Save unsynced edits if safe.
+Lost Mac requires trusted console recovery and separately approved admin
+access. Never grant phone SSH.
 
 ## Revoke access
 
-Get owner approval. Keep trials synthetic. For live accounts replace
-`vault_trial` and `trial_` with `vault_main` and `main_`. If a password
-is missing, isolate node and service until the owner recovers locally.
+Get owner approval. Follow [account rules](enrollment.md) for live names
+and failures. Without password isolate node and service for owner recovery.
 
-Require healthy, isolated CouchDB and no concurrent setup or restore.
-Use the [private account terminal](enrollment.md#local-account-commands)
-as `vaultops`. Enter passwords only at hidden prompts.
-Require exit 0 and `Membership checks passed.` each time. On failure,
-pause clients, stop Serve and keep access closed. Never reset the
-client or drop the database.
-
-1. Keep a valid old session in trusted client memory. Run
-   `vault_members vault_trial revoke`. Enter one device (e.g. `ios`)
-   and its current password. Omission from `apply` cannot revoke.
-   The tool opens a session, removes membership,
-   verifies policy, deletes the user and checks denial.
-2. Require both old password and cookie to fail authentication or appear
-   anonymous at `/_session`. Both must get database 401 or 403.
-3. Run `vault_members vault_trial verify` with remaining members
-   (e.g. `mac android`) and current passwords. If none remain, instead
-   confirm `_admin` is the sole member role.
+1. Keep a valid session in trusted client memory.
+   Run `vault_members vault_trial revoke`. When prompted enter the lost
+   device (`mac`, `ios` or `android`), then its password. Check session creation,
+   membership removal, policy and user deletion. Omitting devices cannot revoke.
+2. Check old password and cookie separately. Require rejection or anonymity
+   at `/_session` and database 401/403.
+3. Run `vault_members vault_trial verify`. Enter remaining devices when prompted
+   (e.g. `mac android`), then passwords. With none skip verify and confirm
+   only `_admin` remains.
 
 ## Enroll an approved replacement
 
-Old copies and keys remain readable. For exposed keys migrate to a new
-encrypted remote with fresh keys before sharing further sensitive data.
+Old copies remain readable. Exposed keys require a new encrypted remote
+with fresh keys before sharing sensitive data.
 
-1. Run `vault_members vault_trial apply` then `vault_members vault_trial verify`
-   with all approved devices in `mac ios android` order. Generate and
-   privately store a new random 32-character alphanumeric password
-   for the replacement. Keep all others.
-2. [Verify both address families](access.md). Phones get HTTPS only.
-   For a phone, pause Mac sync, substitute only the phone login, make
-   a [fresh encrypted invitation](enrollment.md#phone-setup) and restore
-   the Mac login. Deliver the unique password separately. Never share
-   Mac or admin credentials. For a Mac, use its member login and offline kit.
-3. **Fetch** into an empty local vault. Reject remote resets and rebuilds.
-   Recheck password and cookie denial after restart and name reuse.
-   Verify member-only access, hashes and two-way sync. Run
-   [device drills](../tests/devices.md#phones-and-reconnect) on synthetic
-   data only.
+1. Save a fresh random password for the replacement only.
+   Run `vault_members vault_trial apply` then
+   `vault_members vault_trial verify`.
+   Enter approved devices in `mac ios android` order at each Devices prompt.
+2. [Verify both families](access.md). Phones get HTTPS only.
+   Use [phone setup](enrollment.md#phone-setup) with a fresh phone-only link.
+   Send its password separately. Never share Mac/admin logins.
+   For Mac use member login and offline kit.
+3. **Fetch** into an empty vault. Reject resets and rebuilds. Repeat both
+   credential denials after restart and name reuse. Check member-only
+   access, hashes and two-way sync. Run only [synthetic drills](../tests/devices.md).

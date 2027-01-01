@@ -1,12 +1,10 @@
 # Offline migration rehearsal
 
-Use Python 3.9+ from the repository root. Create a private empty directory
-with `mktemp -d /private/tmp/vault-migration.XXXXXXXX` for **each** run.
-Substitute its printed absolute path for PATH_HERE. First keep `--missing`
-and expect exit 1 with `STOP copy mismatch` before any upload. Then omit
-that flag with a fresh directory and expect exit 0 and the final PASS.
-The fixture uses only synthetic local files. It simulates provider status,
-sync ownership, restoration and Fetch. It cannot prove those live gates.
+At root use Python 3.9+. Replace PATH_HERE each run with fresh
+`mktemp -d /private/tmp/vault-migration.XXXXXXXX` output.
+Expect `STOP copy mismatch` (exit 1 before upload). Omit `--missing`
+for PASS (exit 0). Verify simulated download, ownership, restore and
+Fetch separately live.
 
 ```bash
 awk '/^```python$/{p=1;next} /^```$/{p=0} p' obsidian/tests/migration.md |
@@ -15,10 +13,9 @@ awk '/^```python$/{p=1;next} /^```$/{p=0} p' obsidian/tests/migration.md |
 
 ## Manifest functions
 
-For the [migration guide](../docs/migration.md) use only this
-first Python block in a private local interpreter. Errors always stop the
-check. Preserve exact relative names for comparison. Check collisions on
-directory names too, even if the filesystem would merge them on copy.
+For [migration](../docs/migration.md), load only this first block
+privately. Stop on errors. Match exact paths and check collisions
+including directories before copying.
 
 ```python
 import hashlib
@@ -82,6 +79,7 @@ def compare(expected, actual, label):
 ```python
 import shutil
 import sys
+from functools import partial
 from unittest.mock import Mock
 
 work = Path(sys.argv[1])
@@ -89,24 +87,20 @@ if not work.is_absolute() or work.is_symlink() or any(work.iterdir()):
     raise SystemExit("use a fresh absolute directory")
 
 source = work / "source"
-(source / ".obsidian").mkdir(parents=True)
-(source / ".obsidian/local.json").write_text("{}")
+settings = ".obsidian/local.json"
+(source / settings).parent.mkdir(parents=True)
+(source / settings).write_text("{}")
 (source / "note.md").write_text("![[photo.bin]]")
 (source / "photo.bin").write_bytes(b"\x00\xff")
 restored = shutil.copytree(source, work / "restore")
 copy = shutil.copytree(source, work / "copy")
-ready = dict(downloaded=True, exclusive=True)
-full = manifest(source, **ready)
-compare(full, manifest(restored, **ready), "restore")
-(copy / "photo.bin").unlink()
-if "--missing" in sys.argv:
-    compare(full, manifest(copy, **ready), "copy")
-    raise RuntimeError("missing file accepted")
+scan = partial(manifest, downloaded=True, exclusive=True)
+full = scan(source)
 
 
-def reject(operation, reason):
+def reject(reason, operation, *args, **kwargs):
     try:
-        operation()
+        operation(*args, **kwargs)
     except (ValueError, SystemExit) as error:
         if str(error) == reason:
             return
@@ -114,47 +108,56 @@ def reject(operation, reason):
     raise RuntimeError("accepted " + reason)
 
 
-reject(lambda: compare(full, manifest(copy, **ready), "copy"), "STOP copy mismatch")
-(copy / "photo.bin").write_bytes(b"\x00\xfe")
-reject(lambda: compare(full, manifest(copy, **ready), "copy"), "STOP copy mismatch")
-shutil.copyfile(source / "photo.bin", copy / "photo.bin")
-for field in ready:
-    reject(lambda: manifest(copy, **{**ready, field: False}),
-           "download or sync ownership unresolved")
+def mismatch(label, actual, expected=full):
+    reject("STOP " + label + " mismatch", compare, expected, actual, label)
+
+
+compare(full, scan(restored), "restore")
+photo = copy / "photo.bin"
+photo.unlink()
+if "--missing" in sys.argv:
+    compare(full, scan(copy), "copy")
+    raise RuntimeError("missing file accepted")
+mismatch("copy", scan(copy))
+photo.write_bytes(b"\x00\xfe")
+mismatch("copy", scan(copy))
+shutil.copyfile(source / "photo.bin", photo)
+for field in ("downloaded", "exclusive"):
+    reject("download or sync ownership unresolved", scan, copy, **{field: False})
+
 dataless = Mock(spec=Path)
 dataless.name = "vault"
 dataless.is_symlink.return_value = False
 dataless.lstat.return_value.st_flags = 0x40000000
-reject(lambda: manifest(dataless, **ready), "placeholder")
+reject("placeholder", scan, dataless)
 dataless.iterdir.assert_not_called()
-placeholder_root = work / ".vault.icloud"
-placeholder_root.mkdir()
-reject(lambda: manifest(placeholder_root, **ready), "placeholder")
+root = work / ".vault.icloud"
+root.mkdir()
+reject("placeholder", scan, root)
 placeholder = copy / ".photo.bin.icloud"
 placeholder.touch()
-reject(lambda: manifest(copy, **ready), "placeholder")
+reject("placeholder", scan, copy)
 placeholder.unlink()
-reject(lambda: check_names(["é.md", "e\u0301.md"]), "path collision")
-reject(lambda: check_names(["Notes", "notes"]), "path collision")
-compare(full, manifest(copy, **ready), "copy")
+for pair in (["é.md", "e\u0301.md"], ["Notes", "notes"]):
+    reject("path collision", check_names, pair)
+compare(full, scan(copy), "copy")
+
 expected = {name: full[name] for name in ("note.md", "photo.bin")}
 fetch = shutil.copytree(copy, work / "fetch")
-(fetch / ".obsidian/local.json").write_text('{"local":true}')
-reject(lambda: compare(full, manifest(fetch, **ready), "restore"),
-       "STOP restore mismatch")
-compare(expected, manifest(fetch, **ready, selected=True), "Fetch")
+(fetch / settings).write_text('{"local":true}')
+mismatch("restore", scan(fetch))
+compare(expected, scan(fetch, selected=True), "Fetch")
 (fetch / "unexpected.md").touch()
-reject(lambda: compare(expected, manifest(fetch, **ready, selected=True), "Fetch"),
-       "STOP Fetch mismatch")
+mismatch("Fetch", scan(fetch, selected=True), expected)
 (copy / "note.md").write_text("unsynced edit")
 edits = shutil.copytree(copy, work / "saved-edits")
-compare(manifest(copy, **ready), manifest(edits, **ready), "saved edits")
+compare(scan(copy), scan(edits), "saved edits")
 rollback = shutil.copytree(restored, work / "rollback")
-compare(full, manifest(rollback, **ready), "rollback")
-compare(full, manifest(source, **ready), "source")
+compare(full, scan(rollback), "rollback")
+compare(full, scan(source), "source")
 print("PASS full restore, copy, selected Fetch, stop cases and rollback")
 ```
 
-Before approval rehearse the [rollback](../docs/migration.md)
-with a dummy offline edit. Require its separate recovery and an unchanged
-source. Phone edits and the scheduled backup remain live acceptance checks.
+Before approval [rehearse rollback](../docs/migration.md). Recover a dummy
+offline edit separately. Verify unchanged source, live phone edits and
+scheduled backup.

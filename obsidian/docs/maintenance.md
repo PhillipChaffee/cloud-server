@@ -1,45 +1,36 @@
 # Maintenance window
 
-Follow [approvals and private records](recovery.md). Daily, verify a
-completed backup within 24 hours, seven rotating slots and
-[trusted TLS with 30 days left](relay-and-certificate.md) or more.
-Daily backups may be inconsistent and disappear with the server.
-Check space and inodes for concurrent shard and index compaction copies,
-growth and upgrade staging. Stop if uncertain.
+**Original host** (post-upgrade steps 5–7). Stop on doubt.
+Never revoke, re-enroll or change accounts or grants.
+Daily check seven rotating slots, successful backup within 24h,
+[trusted TLS ≥30 days](relay-and-certificate.md), space and inodes for
+growth, staging and concurrent shard/index compaction. Backups can
+be inconsistent or disappear with the server.
+Rehearse upgrade and offline rollback on isolated disposable VM
+with synthetic vaults. Use fresh copies after [approval and logging](recovery.md).
 
-1. Rehearse upgrade and rollback first on an isolated disposable VM with
-   separate synthetic vaults. Repeat with fresh copies on the approved
-   original only after rehearsal.
-2. Save unsynced edits separately, drain queues and pause all clients.
+1. Save unsynced edits separately, drain queues, pause clients.
    [Stop Serve](access.md#publish-and-hand-off), then `bridge.socket`,
-   `bridge.service` and `couchdb.service` in order. Verify no database files
-   are open. Independently encrypt copies of all `/var/lib/couchdb`,
-   CouchDB configuration including overrides and VM arguments, protected
-   maintenance files, guard, units, deployment settings and clients.
-   Preserve permissions. Verify restore against a file manifest.
-   Use secret-bearing configuration only for same-host rollback.
+   `bridge.service`, `couchdb.service`. Verify database files closed.
+2. Independently back up `/var/lib/couchdb`, CouchDB settings,
+   overrides, VM arguments, protected maintenance files, guard, units,
+   deployment and clients. Encrypt, preserve permissions, verify restore by
+   manifest. Restore secrets on same host only.
 3. Stage old and new Ubuntu packages, kernels, CouchDB, Tailscale and
-   clients offline. On a trusted workstation check repository signatures,
-   freshness, hashes and dependencies. Require signed release evidence
-   or independently reviewed signed bundles for other artifacts. Recheck
-   signatures and hashes on receipt. Block guest repository access.
-   Review package hooks. Prevent service starts during installation.
-   Reject missing dependencies or unexpected removals. Check guard order,
-   isolation drop-ins, masks and effective configuration before restart.
-4. On failure keep writes closed. Restore matching previous binaries,
-   kernel, configuration, stopped data, client versions and copies
-   **together**. Never open upgraded files with older binaries. If OS
-   rollback is uncertain, recover on a clean matching VM. Verify again.
-5. With console recovery ready restore startup and approved Serve mapping.
-   Reboot without manual unlock or starts. Verify automatic guard,
-   tailscaled, SSH, CouchDB, bridge socket and Serve startup, authenticated
-   readiness and namespaces after activation. Repeat the phase's
-   [access matrix](../tests/access.md) including both families, TLS,
-   relay and denials.
-6. On the original, keep accounts and grants unchanged. Never run the
-   restore VM's revocation or enrollment steps here. Verify the Security
-   Seed digest, exact roster and winning revision against saved evidence.
-   Use the existing Mac member and offline kit for a clean Fetch into
-   an empty vault. Require all chunks and both offline file hashes to
-   match. Only then resume writers one at a time. Check the next daily
-   backup.
+   clients offline. On trusted workstation check dependencies, freshness,
+   hashes and signatures on repositories, releases or independently
+   reviewed bundles. Recheck hashes and signatures on receipt.
+4. Review hooks. Block guest repositories and service starts.
+   Reject missing dependencies or unexpected removals. Verify guard order,
+   isolation drop-ins, masks and effective settings.
+5. On failure block writes. Restore matched binaries, kernel, settings,
+   stopped data, client versions and copies together offline. Never open
+   upgraded files with older binaries. If unsure use clean matching VM. Retest.
+6. Prepare console recovery. Restore startup and approved Serve.
+   Verify unattended reboot starts guard, tailscaled, SSH, CouchDB,
+   bridge socket and Serve. Check authenticated readiness, isolation
+   and [dual-stack access](../tests/access.md).
+7. Match original Security Seed digest, roster and winning revision.
+   Fetch all chunks into empty vault with existing Mac login and offline kit.
+   Match note and attachment hashes offline. Resume writers individually.
+   Verify next daily backup.

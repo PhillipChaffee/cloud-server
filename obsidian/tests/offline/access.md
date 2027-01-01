@@ -1,9 +1,7 @@
 # Check the synthetic policy offline
 
-Run from the repository root. This checks the complete synthetic fixture,
-including its assertions, using only literal alias and tag matches and the
-wildcard control. It cannot evaluate a real policy or prove identity binding.
-Never feed it private data. Use Python without optimization.
+Run at root with assertions enabled. Literal aliases, tags and wildcard
+cannot verify live policies or identity. Synthetic data only.
 
 ```bash
 python3 - <<'PY'

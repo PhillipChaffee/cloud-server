@@ -1,41 +1,30 @@
 # Service layout and Terraform state
 
-Plan, change and recover one service together. Give each a directory,
-provider configuration, lock file, state and credentials. Obsidian owns
-its server and firewall. A brain server would have its own root.
-
 ## Find or add a service
 
-| Directory | Contents |
-| --- | --- |
-| [infra](../obsidian/infra/) | Terraform root, lock, first boot, plan tests |
-| [image](../obsidian/image/) | Packer build and pins |
-| [ops](../obsidian/ops/) | Guest files and policy example |
-| [tools](../obsidian/tools/) | Mac build and release checks |
-| [tests](../obsidian/tests/) | Offline and live checks |
-| [docs](../obsidian/docs/) | Service runbooks |
-| [shared](../shared/) | Management commands, tests, CI |
-| [Root docs](./) | Shared conventions |
+Per service isolate root, provider configuration, lock, credentials and
+state. Choose a stable name and one owner per resource.
+[Obsidian](../obsidian/) owns one server and firewall.
 
-1. Use a stable public name like `brain/` or `dns/`. Create only needed
-   directories. Assign each resource one owner. Modules use caller state.
-   Keep them in `<service>/modules/` until two roots need them, then use
-   `shared/modules/`.
-2. Update the [index](../README.md) and [offline CI](../.github/workflows/validate.yml).
-   The [runner](../shared/server.py) checks Obsidian releases. Extend it
-   before registering another workflow's inputs and review procedure.
+Use only needed folders. `infra/` holds Terraform and first boot,
+`image/` Packer and pins, `ops/` guest and policy, `tools/` Mac checks,
+`tests/` offline/live checks, `docs/` runbooks. Modules use caller state.
+Share via `shared/modules/` at two consumers. Update
+[index](../README.md), [CI](../.github/workflows/validate.yml) and
+[runner inputs and review](../shared/server.py) before registration.
 
-Branches, clones and worktrees sharing a service name and Drive folder
-on this Mac share a deployment. Give persistent labs separate roots and
-state. Review state migration before renaming or moving a backend.
+Clones and worktrees share deployments by Mac, Drive and service.
+Separate lab roots and state. Review backend migrations.
 
 ## Select Proton Drive on one Mac
 
-Use a private FileVault Mac, Python 3.11+ and Terraform 1.16.2. In Finder,
-copy the exact absolute path of the signed-in
-[Proton Drive](https://proton.me/support/drive-macos-guide)
-under `~/Library/CloudStorage/` into this example. Never substitute a
-new folder or a signed-out copy.
+At a clean reviewed root use FileVault and [required tools](../README.md#testing).
+Privately disable tracing, debug logs and extra CLI arguments.
+Unset `TF_WORKSPACE`, `HCLOUD_ENDPOINT` and `HETZNER_ENDPOINT`.
+Plans hide overrides.
+
+Use Finder's signed-in [Drive](https://proton.me/support/drive-macos-guide)
+path. Reject new or signed-out folders.
 
 ```bash
 umask 077
@@ -43,58 +32,52 @@ export PROTON_DRIVE_ROOT="$HOME/Library/CloudStorage/ProtonDrive-<account>"
 ./server status obsidian
 ```
 
-Check other accounts, old folders and unsynced changes. Confirm a new
-project or verify existing state. Never initialize an empty replacement.
+Check accounts, stale copies and sync. Verify state or new project.
+Never initialize an empty replacement.
 
 ```bash
 ./server init obsidian
 ./server status obsidian
 ```
 
-`init` installs the locked provider, creates private directories under
-the existing Drive and sets absolute [local backend](https://developer.hashicorp.com/terraform/language/backend/local)
-paths without creating servers. In Finder,
-[keep the folder offline](https://proton.me/support/proton-drive-macos-on-demand-sync).
-Check sync health before each operation.
+`init` creates private directories and installs the locked provider.
+Use `default` only. Verify absolute
+[backend](https://developer.hashicorp.com/terraform/language/backend/local)
+`path` and `workspace_dir`.
+[Keep downloaded](https://proton.me/support/proton-drive-macos-on-demand-sync).
 
 ```text
 $PROTON_DRIVE_ROOT/cloud-server/obsidian/
-├── terraform.tfstate          # working state once deployed
-├── terraform.tfstate.backup   # previous state when Terraform writes one
-└── releases/                  # operator's private recovery records
-
+  terraform.tfstate          working state
+  terraform.tfstate.backup   previous if available
+  releases/                  private recovery records
 ~/.local/state/cloud-server/obsidian/
-├── terraform-data/            # backend settings, workspace data and providers
-├── runs/<run-id>/             # inputs, evidence and saved plans
-├── state-required             # fingerprint of the last accepted state
-└── apply-pending              # present while an apply is unresolved
+  terraform-data/            backend metadata and providers
+  runs/<run-id>/             inputs, evidence and plans
+  state-required             state fingerprint
+  apply-pending              unresolved apply
 ```
 
-Proton holds resource state. The `terraform.tfstate` in `TF_DATA_DIR`
-holds backend metadata. The runner sets and checks `path` and
-`workspace_dir`. Use only the `default` workspace, 0700 directories and
-0600 data files.
-[State and plans can contain secrets](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
-Proton encrypts synced copies. Local apps with your permissions can read
-them. Keep account paths, state and evidence out of Git and CI.
+[State and plans may contain secrets](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+Proton encrypts synced copies. Local apps may read files.
+Use 0700 directories, 0600 files. Keep account paths, state and evidence
+outside Git and CI.
 
 ## Run and verify changes
 
-- Use [deployment](../obsidian/docs/deploy.md) from a reviewed checkout.
-  Use a new `RUN` per build or plan. Plans, credentials and providers stay
-  outside sync. Only plan and apply pass the runtime token to Terraform.
-- Use one writer. Never run Terraform directly on live roots. The runner
-  and Terraform locks protect only this Mac. Block edits elsewhere.
-  Unexpected copies, locks, missing state or changed fingerprints stop
-  the runner. Local `status` cannot verify sync, account or provider health.
-- After each write verify state and release on Proton Web. If unsynced,
-  preserve files and fix sync before proceeding. Never reapply to upload.
-  Check [version retention](https://proton.me/support/version-history)
-  and practice restoring a disposable file. No separate job encrypts or
-  backs up state. Sync or account loss and expiry limit recovery.
+Use the [runner](../obsidian/docs/deploy.md) exclusively. Only plan/apply
+pass Terraform the token. Keep credentials, providers and plans local.
+Block other writers. Locks cover one Mac. Stop on unexpected copies,
+locks or missing/changed state.
+
+`status` cannot verify sync, account or provider health. Check Finder
+before operations and state and release on Proton Web after writes.
+Preserve unsynced files. Fix sync first. Never reapply to upload.
 
 ## Recovery
 
-Stop writers. [Recover Terraform state](terraform-state-recovery.md)
-from Proton versions. [Hetzner backups](../obsidian/docs/recovery.md)
-restore the disk. Store device decryption material separately.
+Stop writers. Use Proton versions for [state](terraform-state-recovery.md),
+Hetzner backups for [disks](../obsidian/docs/recovery.md).
+Keep device keys separate. No extra state encryption or backup job.
+Check account access and [retention](https://proton.me/support/version-history).
+Practice disposable restores.

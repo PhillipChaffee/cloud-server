@@ -1,18 +1,14 @@
 # Enroll one encrypted vault
 
-Require separate approval and [verified Mac-only access](access.md) with
-trusted HTTPS, pinned SSH and both phones denied. Use verified MagicDNS
-`sync_fqdn` verbatim in `https://<sync_fqdn>` on the Mac.
-Use synthetic `vault_trial` through restore. After successful restore
-and migration approval, restart Mac-only with new `vault_main`, credentials,
-keys and invitations. Never run wizards on populated or restored databases.
+Get approval. Pass [Mac-only checks](access.md). Keep `vault_trial` synthetic
+through restore. After migration approval restart Mac-only with fresh
+`vault_main`, credentials, keys and invitations.
 
 ## Local account commands
 
-Require healthy isolated CouchDB and no concurrent setup or restore.
-Disable recording, tracing, clipboard history and input logging. Use a
-private interactive SSH terminal as `vaultops` on the guest. Never use
-pipelines or command-line secrets.
+Use private interactive `vaultops` SSH with healthy isolated CouchDB.
+Disable recording, tracing, clipboard history and input logs.
+No pipelines, concurrent setup or restore.
 
 ```bash
 vault_members() {
@@ -23,78 +19,62 @@ vault_members() {
 }
 ```
 
-Keep the maintenance account local. The tool checks loopback isolation
-before reading its protected password. Privately generate distinct random
-32-character alphanumeric passwords. Store them in a secure password
-manager for verification and revocation. Use hidden prompts only.
+Pass **only database and action**. Enter devices when prompted.
+Verify isolation before maintenance password access. Use hidden prompts.
+Generate unique random 32-character alphanumeric passwords for accounts,
+encryption and invitations in a password manager.
 
-`vault_trial` uses `trial_bootstrap`, `trial_mac`, `trial_ios` and
-`trial_android`. For `vault_main` use the `main_` prefix. Members have
-no roles. Use separate passwords for encryption and each invitation.
+Use `trial_bootstrap` and roleless `trial_mac`, `trial_ios`, `trial_android`.
+Substitute `vault_main` and `main_` throughout live use.
 
-Require exit 0 and `Membership checks passed.` every time. On failure,
-pause clients, stop Serve and deny phones. Inspect partial account and
-membership changes locally without printing secrets. Retire remaining
-trial admins with `vault_members vault_trial retire` even if the database
-is missing after wizard failure. Substitute `vault_main` for main. Retirement checks
-the cookie separately without recreating databases. Escalate unresolved
-failures to the owner with service closed. Never drop databases or reset
-clients to retry.
+Require exit 0 and `Membership checks passed.` Otherwise pause clients,
+stop Serve, deny phones and inspect partial changes privately on guest.
+Even after wizard failure or missing database retire admin and check
+cookies without recreation. Keep closed and escalate to owner if unresolved.
+Never drop databases or reset clients to retry.
 
 ## Mac only
 
-1. Confirm an unused database name and no valuable remote data. Pause other
-   clients. Only `vault_members vault_trial bootstrap` creates a database.
-   It refuses existing databases, limits membership to admins, confirms
-   zero documents and creates a temporary **server admin**. Minimize
-   its lifetime.
-2. Install Self-hosted LiveSync 1.0.59 in a local Mac vault outside other
-   sync roots. Keep replication paused. On this Mac alone run the
-   [setup wizard](https://github.com/vrtmrz/obsidian-livesync/blob/1.0.59/docs/quick_setup.md)
-   with the verified HTTPS endpoint, exact database and temporary login.
-   Never export admin settings. Allow recreation only of this verified
-   new empty remote. Stop on attempted server configuration changes or
-   uploads before the following checks.
-3. **Before first upload** enable E2EE V2, path and property obfuscation,
-   internal property encryption and a random ID key. Disable plaintext
-   acceptance, on-demand chunks, hidden files and customization sync.
-   Privately verify and store the distinct vault passphrase and ID recovery
-   code offline. Recheck settings, upload, await convergence and pause.
-   The server sees IDs, sizes, timing and revisions.
-4. Run `vault_members vault_trial apply` with **all** devices
-   (`mac ios android`), then passwords in order. Omission cannot revoke.
-   It creates missing users, authenticates existing users without password
-   changes, writes and reads back exact `_security`, tests anonymous denial
-   and checks each login. Repeat after wizard recreation before reconnecting.
-   [Restored receivers stay Mac-only](recovery-transfer.md#verify-before-fetch).
-5. Reconnect as `trial_mac` and prove sync. Run
-   `vault_members vault_trial retire` with the temporary password.
-   It opens a session, removes the admin, confirms absence and checks
-   that both password and prior cookie lose identity and database access.
-   Run `vault_members vault_trial verify` with the same roster and passwords.
+1. Pause clients. For unused names only, `vault_members vault_trial bootstrap`
+   creates an empty database, verifies zero documents and admin-only
+   membership, then creates a temporary server admin.
+2. Install Self-hosted LiveSync 1.0.59 outside sync roots. Run the [wizard](https://github.com/vrtmrz/obsidian-livesync/blob/1.0.59/docs/quick_setup.md)
+   only here while paused, never on restored or populated databases.
+   Use verified `https://<sync_fqdn>`, database and temporary admin.
+   Never export admin settings.
+   Recreate only this verified empty remote. Stop on server configuration
+   attempts or early uploads.
+3. **Before upload** enable E2EE V2, path and property obfuscation, internal
+   property encryption and random ID key. Disable plaintext acceptance,
+   on-demand chunks, hidden files and customization sync. Verify and save
+   separate passphrase and ID recovery code offline. Recheck settings,
+   upload, converge and pause. IDs, sizes, timing and revisions remain visible.
+4. Run `vault_members vault_trial apply`. Enter `mac ios android` at Devices,
+   then passwords in order. It creates missing users, authenticates others
+   unchanged, sets and checks exact `_security`, anonymous denial and logins.
+   Omission cannot revoke. Repeat after wizard recreation before
+   reconnecting. [Restore Mac only](recovery-transfer.md#verify-before-fetch).
+5. Prove `trial_mac` sync. Run `vault_members vault_trial retire` with
+   prompted admin password. Verify session creation, admin removal and
+   password/cookie denial for identity and database. Clear admin credentials.
+   Run `vault_members vault_trial verify` with step 4 prompts.
    Require fresh member sync and [pre-phone checks](../tests/devices.md).
-   Clear temporary client credentials. Deny phones on failure.
 
 ## Phone setup
 
-1. Pause Mac sync. For each phone substitute **only** its member login in
-   the verified Mac settings. Check endpoint, database, username,
-   encryption and paths. Use the plugin locally to create a fresh encrypted
-   setup URI with a unique strong password. Restore Mac login before
-   resuming. Never send phones Mac or admin credentials.
-2. After retirement, proven denial and approval, follow
-   [the sync policy handoff](access.md). Require the full three-device
-   access matrix. Deliver each encrypted URI directly to its phone and the
-   password via a separate protected channel. Avoid cloud clipboards,
-   online QR generators, screenshots and synced messages. Keep links secret
-   until credentials rotate. Exposed recovery keys also require a new
-   encrypted vault and fresh keys.
-3. Install the same plugin version in each phone's new empty local vault.
-   Verify the phone login. Match imported paths, encryption settings and
-   full chunk downloads to the Mac. **Fetch** from the existing remote. Stop on
-   overwrite or rebuild prompts. Discard links and clear clipboards.
-   Complete the [device trial](../tests/devices.md).
+1. Pause Mac sync. Use each phone's own login.
+   Verify endpoint, database, login, encryption and paths. Encrypt setup URI
+   locally in plugin with unique password. Restore Mac login before sync.
+2. Pass [access checks and approvals](access.md).
+   Deliver URI and password separately over protected channels. Exclude
+   Mac/admin credentials, cloud clipboards, online QR generators, screenshots
+   and synced messages. Protect links until rotation. Exposed keys require
+   a fresh encrypted vault and keys.
+3. Import into empty phone vaults with matching plugin. Verify login, Mac
+   paths, encryption and full chunk downloads. **Fetch** only. Reject
+   overwrite or rebuild. Discard links, clear clipboards and pass
+   [device tests](../tests/devices.md).
 
 ## Remove or replace one device
 
-Deny the old Tailscale node first. [Revoke before replacement](replace-device.md).
+[Deny the old node first](replace-device.md).
