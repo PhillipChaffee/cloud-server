@@ -44,7 +44,6 @@ variable "run_id" {
 }
 
 locals {
-  # Match transport exclusions for local, tailnet, multicast and reserved IPv4.
   excluded_hosts = "^(0|127|169[.]254|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|22[4-9]|2[3-5][0-9])[.]"
   valid_destinations = {
     for name, groups in { initial_endpoints = var.initial_endpoints, egress = var.egress } :

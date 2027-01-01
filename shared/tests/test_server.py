@@ -1,4 +1,3 @@
-"""Run the real CLI against private fixtures. Never contact a cloud account."""
 import fcntl
 import json
 import os
@@ -143,9 +142,7 @@ class Command(Sandbox):
         self.cli("init", "obsidian", ok=False)
 
 
-# This is the only Terraform on PATH in the command lifecycle tests. It reads
-# the service's synthetic saved-plan fixtures. The real release checker runs.
-STUB = r"""
+TERRAFORM_STUB = r"""
 import json, os, shutil, sys, zipfile
 from pathlib import Path
 
@@ -209,7 +206,7 @@ class Lifecycle(Sandbox):
         (tools / "python3").symlink_to(sys.executable)
         (tools / "dirname").symlink_to(shutil.which("dirname"))
         stub = tools / "terraform"
-        stub.write_text(f"#!{sys.executable} -I\n" + STUB)
+        stub.write_text(f"#!{sys.executable} -I\n" + TERRAFORM_STUB)
         stub.chmod(0o700)
         self.env.update(PATH=str(tools), HCLOUD_TOKEN="operator-fixture", TF_CLI_ARGS_plan="-destroy",
                         TF_VAR_test="bad", TF_LOG="TRACE", TF_DATA_DIR=str(self.checkout))

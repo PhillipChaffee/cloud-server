@@ -14,8 +14,7 @@ import tempfile
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-# Each service opts in with a private input basename and tools/release.py.
-SERVICES = {"obsidian": "vault"}
+INPUT_STEMS = {"obsidian": "vault"}
 VERSION = "1.16.2"
 
 
@@ -255,7 +254,7 @@ class Deployment:
     def evidence(self, run, mode, *, inputs_only=False):
         # A saved plan embeds its own backend. Bind its exact bytes to the
         # destination we checked when generating it, including across checkouts.
-        files = [run / name for name in ("manifest.json", "inventory.json", f"{SERVICES[self.name]}.tfvars.json")]
+        files = [run / name for name in ("manifest.json", "inventory.json", f"{INPUT_STEMS[self.name]}.tfvars.json")]
         if not inputs_only:
             files.extend([run / "plan.json", run / self.plan_name(mode)])
         hashes = {path.name: digest(path) for path in files}
@@ -266,11 +265,11 @@ class Deployment:
         return dict(mode=mode, service=self.name, path=str(self.state), hashes=hashes, account=account)
 
     def plan_name(self, mode):
-        return "steady.plan" if mode == "steady" else f"{SERVICES[self.name]}.plan"
+        return "steady.plan" if mode == "steady" else f"{INPUT_STEMS[self.name]}.plan"
 
     def plan(self, run, mode):
         self.validate_mode(mode)
-        stem = SERVICES[self.name]
+        stem = INPUT_STEMS[self.name]
         variables = run / f"{stem}.tfvars.json"
         allowed = {variables, run / "manifest.json", run / "inventory.json"}
         require(set(run.iterdir()) == allowed, "Use a fresh run containing exactly the three reviewed input files.")
@@ -315,7 +314,7 @@ class Deployment:
         self.validate_mode(mode)
         require(self.evidence(run, mode) == expected, "Plan, state, credentials or evidence changed. Stop and reconcile.")
         self.check(run, mode)
-        plan = run / f"{SERVICES[self.name]}.plan"
+        plan = run / f"{INPUT_STEMS[self.name]}.plan"
         self.terraform("show", str(plan))
         approval = f"apply {self.name} {mode}"
         require(sys.stdin.isatty() and input(f"Confirm the reviewed plan by typing '{approval}': ") == approval,
@@ -349,7 +348,7 @@ def main():
         ("status", "check local paths without contacting Hetzner"),
     ]:
         command = commands.add_parser(action, help=help_text, allow_abbrev=False)
-        command.add_argument("service", choices=SERVICES)
+        command.add_argument("service", choices=INPUT_STEMS)
         if action == "plan":
             command.add_argument("--mode", choices=("create", "steady", "refresh"), default="steady")
     args = parser.parse_args()

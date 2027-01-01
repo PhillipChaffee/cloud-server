@@ -156,7 +156,6 @@ def check_archive(path):
 
 
 def show_plan(path):
-    # No provider credentials, debug logging, CLI arguments or update checks.
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "TF_DATA_DIR") if key in os.environ}
     env.update(CHECKPOINT_DISABLE="1", TF_IN_AUTOMATION="1")
 

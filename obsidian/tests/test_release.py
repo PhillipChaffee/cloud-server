@@ -1,4 +1,3 @@
-"""Exercise the saved-plan gate with synthetic private files."""
 import copy
 from datetime import datetime, timezone
 import json

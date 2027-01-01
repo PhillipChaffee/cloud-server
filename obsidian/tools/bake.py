@@ -1,4 +1,3 @@
-"""Prepare a private Packer run and verify its manually relayed console line."""
 import base64
 import hashlib
 import io
@@ -38,9 +37,9 @@ def bundle(root):
         for path in paths:
             source = root / path
             require(source.resolve() == source and source.is_file(), f"missing or linked {path}")
-            # The guest expects image/obsidian and ops/obsidian under /run/vault-build.
             kind, *parts = path.parts
-            entry = tarfile.TarInfo(Path(kind, "obsidian", *parts).as_posix())
+            guest_path = Path(kind, "obsidian", *parts)
+            entry = tarfile.TarInfo(guest_path.as_posix())
             entry.size = source.stat().st_size
             with source.open("rb") as content:
                 archive.addfile(entry, content)

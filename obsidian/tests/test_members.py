@@ -1,4 +1,3 @@
-"""Run the account workflow against a stateful, synthetic CouchDB double."""
 import importlib.util
 from pathlib import Path
 import unittest
