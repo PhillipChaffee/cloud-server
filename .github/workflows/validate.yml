@@ -39,7 +39,7 @@ jobs:
       - name: Lint workflows and shell scripts
         run: |
           actionlint
-          shellcheck server shared/ci/install-tools obsidian/tests/{image,transport}
+          shellcheck server shared/ci/install-tools obsidian/tests/{image,transport} brain/ops/check-gateway brain/tests/egress
 
       - name: Lint Markdown
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
@@ -59,6 +59,20 @@ jobs:
           terraform -chdir=obsidian/infra init -input=false -backend=false -lockfile=readonly
           terraform -chdir=obsidian/infra validate
           terraform -chdir=obsidian/infra test -filter=tests/server.tftest.hcl
+
+      - name: Validate the brain without cloud credentials
+        env:
+          TF_DATA_DIR: ${{ runner.temp }}/brain-terraform
+          HCLOUD_ENDPOINT: http://127.0.0.1:1/v1
+        run: |
+          terraform -chdir=brain/infra fmt -check -recursive
+          terraform -chdir=brain/infra init -input=false -backend=false -lockfile=readonly
+          terraform -chdir=brain/infra validate
+          terraform -chdir=brain/infra test
+          python3 -B -m unittest discover -s brain/tests
+          python3 -IB brain/tests/plan_e2e.py
+          python3 -IB brain/tests/state_e2e.py
+          bash brain/tests/egress
 
       - name: Validate Packer with disposable inputs
         env:
