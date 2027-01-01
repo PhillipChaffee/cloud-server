@@ -10,12 +10,15 @@ Recover [Terraform state](docs/terraform-state-recovery.md),
 [`./server --help`](server). Use registered services only.
 `status` checks local state offline. Plans contact Hetzner.
 
+[Run a disposable trial or operate the private Goose brain](brain/README.md).
+
 ## Testing
 
 Use Python 3.11+ and Terraform 1.16.2 from the root.
 
 ```bash
 python3 -B -m unittest discover -s shared/tests
+python3 -B -m unittest discover -s brain/tests
 python3 -B -m unittest discover -s obsidian/tests
 bash obsidian/tests/image
 bash obsidian/tests/transport
