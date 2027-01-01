@@ -16,7 +16,6 @@ from obsidian.tools.bake import matches, prepare, wait, ROOT
 
 class Receipt(unittest.TestCase):
     def setUp(self):
-        # No malformed receipt or failed assertion should reach the operator's CLI.
         offline = patch("subprocess.check_output", side_effect=AssertionError("unexpected CLI call"))
         offline.start()
         self.addCleanup(offline.stop)
@@ -28,8 +27,6 @@ class Receipt(unittest.TestCase):
         for group in ["ops", "image"]:
             shutil.copytree(ROOT / group, self.root / group)
         self.member = self.root / "ops/db/members.py"
-        if not self.member.exists():
-            self.member.write_text("# synthetic member fixture")
         config = dict(base_image_id="81", build_firewall_id="49", revision="f" * 12)
         (self.run_dir / "build.json").write_text(json.dumps(config))
         self.receipt = self.run_dir / "receipt"
