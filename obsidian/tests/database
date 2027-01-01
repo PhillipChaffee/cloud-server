@@ -1,0 +1,282 @@
+#!/usr/bin/python3 -I
+"""Offline fixtures by default. --lab mutates an isolated Task 2 Noble clone."""
+import base64
+import configparser
+import hashlib
+import http.client
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import Mock, patch
+
+ASSETS = Path("/opt/vault/db")
+ORIGINS = ["app://obsidian.md", "capacitor://localhost", "http://localhost"]
+
+
+def startup(launch):
+    class Executed(Exception):
+        pass
+
+    with tempfile.TemporaryDirectory() as directory:
+        marker = Path(directory) / "network"
+        host = Path(directory) / "host"
+        host.write_text("host")
+        chmod = Path.chmod
+
+        def grant_read(path, mode):
+            assert not marker.exists(), "namespace published before permission change"
+            chmod(path, mode)
+
+        def start_database(delay):
+            assert not marker.exists()
+            try:
+                launch("couchdb")
+            except Executed:
+                assert marker.read_text() == "private"
+                assert marker.stat().st_mode & 0o004
+
+        with patch.dict(launch.__globals__, HOST=host, DATABASE=marker), \
+                patch("os.getuid", return_value=1000), patch("os.readlink", return_value="private"), \
+                patch("socket.if_nameindex", return_value=[(1, "lo")]), \
+                patch("time.sleep", start_database), patch.object(Path, "chmod", grant_read), \
+                patch("os.execl", side_effect=Executed) as execute:
+            try:
+                launch("bridge")
+            except Executed:
+                pass
+            assert execute.call_count == 2
+            assert execute.call_args.args[-1] == "127.0.0.1:5984"
+            host.unlink()
+            for role in ("bridge", "couchdb"):
+                try:
+                    launch(role)
+                except FileNotFoundError as error:
+                    assert error.filename == str(host)
+                else:
+                    raise AssertionError("missing host namespace accepted")
+
+
+def readiness(wait):
+    session = Mock(status=200)
+    session.read.return_value = b'{"userCtx":{"name":"maintenance","roles":["_admin"]}}'
+    with tempfile.TemporaryDirectory() as directory, patch("time.sleep"), \
+            patch("http.client.HTTPConnection") as http_client, \
+            patch("socket.if_nameindex", return_value=[(1, "lo")]), \
+            patch("os.readlink", return_value="private"):
+        root = Path(directory)
+        (root / "run/couchdb").mkdir(parents=True)
+        (root / "etc/vault/db").mkdir(parents=True)
+        (root / "etc/vault/db/maintenance").write_text("synthetic")
+        (root / "run/couchdb/network").write_text("private")
+        host = root / "run/vault-host-net"
+        host.write_text("host")
+        response = http_client.return_value.getresponse
+        anonymous = Mock(status=200)
+        anonymous.read.return_value = b'{"userCtx":{"name":null,"roles":[]}}'
+        response.side_effect = [ConnectionRefusedError(), Mock(status=401), anonymous, session]
+        wait(root)
+        assert response.call_count == 4
+        auth = http_client.return_value.request.call_args.kwargs["headers"]["Authorization"]
+        assert base64.b64decode(auth.split()[1]) == b"maintenance:synthetic"
+        response.side_effect = None
+        response.return_value = Mock(status=401)
+        try:
+            wait(root)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("persistent authentication failure accepted")
+        for namespace in ("host", "other"):
+            (root / "run/couchdb/network").write_text(namespace)
+            http_client.reset_mock()
+            with patch("os.readlink", return_value="host" if namespace == "host" else "private"):
+                try:
+                    wait(root)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("wrong namespace accepted")
+            http_client.assert_not_called()
+
+
+def fixtures():
+    here = Path(__file__).resolve().parents[1] / "ops/db"
+    config_script = runpy.run_path(str(here / "configure"))
+    readiness(config_script["wait_ready"])
+    prepare = config_script["prepare"]
+    verify = runpy.run_path(str(here / "check-namespace"))["verify"]
+    startup(runpy.run_path(str(here / "check-namespace"))["launch"])
+    isolation = (here / "isolation.conf").read_text().splitlines()
+    assert "Requires=guard.service" in isolation and "After=guard.service" in isolation
+    assert "BindReadOnlyPaths=/run/vault-host-net" in isolation
+    assert not any("check-namespace host" in line for line in isolation)
+    for role in ("bridge", "couchdb"):
+        verify(role, "private", "host", "private", ["lo"])
+        for own, links in (("host", ["lo"]), ("private", ["lo", "eth0"])):
+            try:
+                verify(role, own, "host", "private", links)
+            except ValueError:
+                continue
+            raise AssertionError("namespace fallback allowed")
+    try:
+        verify("bridge", "wrong", "host", "private", ["lo"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unjoined bridge")
+    identities = []
+    for _ in range(2):
+        with tempfile.TemporaryDirectory() as directory, patch("os.chown"):
+            root = Path(directory)
+            etc = root / "opt/couchdb/etc"
+            (etc / "local.d").mkdir(parents=True)
+            (etc / "vm.args").write_text("-name couchdb@127.0.0.1\n-setcookie 'default'\n")
+            prepare(root, os.getgid(), os.getuid())
+            password = root / "etc/vault/db/maintenance"
+            cookie = root / "opt/couchdb/.erlang.cookie"
+            assert password.stat().st_mode & 0o777 == 0o600
+            assert cookie.stat().st_mode & 0o777 == 0o400
+            assert "setcookie" not in (etc / "vm.args").read_text()
+            identities.append((password.read_bytes(), cookie.read_bytes()))
+            admin = etc / "local.d/99-admins.ini"
+            assert password.read_bytes().strip() in admin.read_bytes()
+            admin.write_text("[admins]\nmaintenance = -hashed-\n")
+            prepare(root, os.getgid(), os.getuid())
+            assert "-hashed-" in admin.read_text()
+            assert (password.read_bytes(), cookie.read_bytes()) == identities[-1]
+            config = configparser.ConfigParser()
+            config.read(etc / "local.ini")
+            assert config["cors"]["origins"].split(", ") == ORIGINS
+            assert config["chttpd"].getboolean("require_valid_user")
+            assert config["chttpd"].getint("max_http_request_size") == 4294967296
+            assert config["couchdb"].getint("max_document_size") == 50000000
+    assert all(a != b for a, b in zip(*identities))
+    print("Database fixtures passed")
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, timeout=25).strip()
+
+
+def pid(service):
+    value = run("systemctl", "show", "-p", "MainPID", "--value", service)
+    assert int(value) > 1
+    return value
+
+
+def request(method, headers):
+    connection = http.client.HTTPConnection("127.0.0.1", 15984, timeout=3)
+    try:
+        connection.request(method, "/_all_dbs", headers=headers)
+        response = connection.getresponse()
+        return response.status, response.headers
+    finally:
+        connection.close()
+
+
+def through_bridge():
+    # Only the probe joins the allowed cgroup, never the parent test process.
+    Path("/sys/fs/cgroup/system.slice/tailscaled.service/cgroup.procs").write_text(str(os.getpid()))
+    password = Path("/etc/vault/db/maintenance").read_bytes().strip()
+    auth = "Basic " + base64.b64encode(b"maintenance:" + password).decode()
+    for attempt in range(30):
+        try:
+            anonymous = request("GET", {})[0]
+            assert anonymous == 401, ("anonymous", anonymous)
+            if request("GET", {"Authorization": auth})[0] == 200:
+                break
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.3)
+    else:
+        raise AssertionError("bridge did not authenticate maintenance")
+    for origin in [*ORIGINS, "https://unknown.invalid"]:
+        for method in ("OPTIONS", "GET"):
+            headers = {"Origin": origin}
+            if method == "OPTIONS":
+                headers.update({"Access-Control-Request-Method": "GET",
+                                "Access-Control-Request-Headers": "authorization,content-type"})
+            else:
+                headers["Authorization"] = auth
+            status, result = request(method, headers)
+            if origin in ORIGINS:
+                assert 200 <= status < 300, (method, status)
+                assert result.get("Access-Control-Allow-Origin") == origin
+                assert result.get("Access-Control-Allow-Credentials") == "true"
+            else:
+                assert "Access-Control-Allow-Origin" not in result
+
+
+def check():
+    try:
+        socket.create_connection(("127.0.0.1", 15984), timeout=1).close()
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("unguarded host listener")
+    run(sys.executable, "-I", __file__, "--probe")
+    db, proxy = pid("couchdb"), pid("bridge")
+    assert os.readlink(f"/proc/{db}/ns/net") != os.readlink("/proc/1/ns/net")
+    assert os.readlink(f"/proc/{db}/ns/net") == os.readlink(f"/proc/{proxy}/ns/net")
+    assert not run("ss", "-Hlnpt", "sport = :5984")
+    enter = ["nsenter", "-t", db, "-n"]
+    assert len(run(*enter, "ip", "-o", "link").splitlines()) == 1
+    for version in ("-4", "-6"):
+        assert not run(*enter, "ip", version, "route")
+    for process in (db, proxy):
+        assert Path(f"/proc/{process}").stat().st_uid != 0
+        for path in ("systemd/private", "dbus/system_bus_socket", "systemd/resolve/io.systemd.Resolve",
+                     "tailscale/tailscaled.sock", "systemd/resolve/stub-resolv.conf"):
+            assert not Path(f"/proc/{process}/root/run/{path}").exists(), path
+
+
+def fallback(service):
+    override = Path(f"/run/systemd/system/{service}.service.d/zz-lab.conf")
+    override.parent.mkdir(exist_ok=True)
+    with override.open("x") as stream:
+        stream.write("[Unit]\nJoinsNamespaceOf=\n[Service]\nPrivateNetwork=no\nRestart=no\n")
+    try:
+        run("systemctl", "daemon-reload")
+        run("systemctl", "restart", service)
+        for _ in range(30):
+            if run("systemctl", "show", service, "-p", "ExecMainStatus", "--value") == "78":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"{service} did not reject host namespace")
+    finally:
+        override.unlink()
+        run("systemctl", "daemon-reload")
+        run("systemctl", "reset-failed", service)
+        run("systemctl", "start", service)
+
+
+def lab():
+    def fingerprints():
+        return [hashlib.sha256(Path(file).read_bytes()).digest()
+                for file in ("/etc/vault/db/maintenance", "/opt/couchdb/.erlang.cookie")]
+
+    run(ASSETS / "configure")
+    check()
+    before = fingerprints()
+    run(ASSETS / "configure")
+    assert before == fingerprints()
+    run("systemctl", "restart", "couchdb")
+    check()
+    fallback("bridge")
+    fallback("couchdb")
+    check()
+    print("Database lab passed")
+
+
+if len(sys.argv) == 1:
+    fixtures()
+elif sys.platform == "linux" and os.geteuid() == 0 and ASSETS.is_dir():
+    {"--lab": lab, "--probe": through_bridge}[sys.argv[1]]()
+else:
+    sys.exit("installed test guest only")

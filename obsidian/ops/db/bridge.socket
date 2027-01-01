@@ -1,0 +1,10 @@
+[Unit]
+Description=Vault loopback listener for Tailscale Serve
+Requires=guard.service
+After=guard.service
+
+[Socket]
+ListenStream=127.0.0.1:15984
+
+[Install]
+WantedBy=sockets.target

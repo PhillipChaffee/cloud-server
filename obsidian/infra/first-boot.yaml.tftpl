@@ -1,0 +1,42 @@
+#cloud-config
+disable_root: true
+allow_public_ssh_keys: false
+ssh_pwauth: false
+ssh_deletekeys: true
+ssh_genkeytypes: [ed25519]
+users:
+  - name: vaultops
+    lock_passwd: true
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${jsonencode(public_key)}
+write_files:
+  - path: /etc/vault/endpoints.json
+    permissions: '0600'
+    content: |
+      ${jsonencode(endpoints)}
+  - path: /etc/systemd/system/vault-bootstrap.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Prepare the vault after successful first boot
+      Requires=guard.service cloud-final.service
+      After=guard.service cloud-final.service
+      ConditionPathExists=!/etc/vault/ready
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=/usr/bin/test -f /run/vault-first-boot
+      ExecStartPre=/bin/sh -ec 'result="$(cloud-init status --wait)" && test "$result" = "status: done"'
+      ExecStart=/opt/vault/host/bootstrap
+      ExecStart=/opt/vault/db/configure
+      ExecStart=/usr/bin/test -s /etc/netplan/50-cloud-init.yaml
+      ExecStart=/usr/bin/touch /etc/cloud/cloud-init.disabled
+      ExecStart=/usr/bin/touch /etc/vault/ready
+runcmd:
+  - |
+    set -e
+    touch /run/vault-first-boot
+    systemctl daemon-reload
+    systemctl --no-block start vault-bootstrap.service

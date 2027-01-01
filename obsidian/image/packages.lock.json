@@ -1,0 +1,57 @@
+{
+  "repositories": {
+    "ubuntu": {
+      "url": "https://archive.ubuntu.com/ubuntu/",
+      "fingerprint": "F6ECB3762474EDA9D21B7022871920D1991BC93C"
+    },
+    "couchdb": {
+      "url": "https://apache.jfrog.io/artifactory/couchdb-deb/",
+      "fingerprint": "390EF70BB1EA12B2773962950EE62FB37A00258D",
+      "key": "https://couchdb.apache.org/repo/keys.asc",
+      "sha256": "a5a606686a3da7bdfd96ab4f42d8dcbb533f6352b85dcad3745cc1faceadb881"
+    },
+    "tailscale": {
+      "url": "https://pkgs.tailscale.com/stable/ubuntu/",
+      "fingerprint": "2596A99EAAB33821893C0A79458CA832957F5868",
+      "key": "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg",
+      "sha256": "3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
+    }
+  },
+  "pins": {
+    "couchdb": {
+      "version": "3.5.4.2~noble",
+      "architecture": "amd64",
+      "sha256": "5fcbad21cab74880cc89958e4cbee452c5875da2c3d14f2a9a443e6478ede7e6"
+    },
+    "tailscale": {
+      "version": "1.106.6",
+      "architecture": "amd64",
+      "sha256": "b6be8819e3c19ce4eaa9abb0e65a7bf4bd795087232f03499fb1320b09492603"
+    },
+    "iptables": {
+      "version": "1.8.10-3ubuntu2",
+      "architecture": "amd64",
+      "sha256": "d341e8ffc42ca035f5aa0fd9a798c8d2b2edb019225dc11f4dac16edf9c57840"
+    },
+    "libmozjs-115-0t64": {
+      "version": "115.10.0-1",
+      "architecture": "amd64",
+      "sha256": "af3dbc3ff4d082b2d8502586958c8fc0874f36532c218720bf3e53cdf38fcace"
+    },
+    "libnftables1": {
+      "version": "1.0.9-1ubuntu0.2",
+      "architecture": "amd64",
+      "sha256": "36a9a86d6d6960f83ac4044168ffc0680ac9a1d268b5824131727263a82fd1e4"
+    },
+    "lsb-base": {
+      "version": "11.6",
+      "architecture": "all",
+      "sha256": "08a563e3c1984acdb295f12b77b4ec18d2ccf52fd03280a5bea29e506a3350ee"
+    },
+    "nftables": {
+      "version": "1.0.9-1ubuntu0.2",
+      "architecture": "amd64",
+      "sha256": "f96a115276765bc0bce5348e5ed1727b250e1d3c9a6f1274bc9edb114969c6b7"
+    }
+  }
+}
