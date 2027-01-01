@@ -26,8 +26,16 @@ receipt*
 manifest.json
 inventory.json
 plan*.json
+review.json
+release.json
+releases/
+terraform-data/
+runs/
+apply-pending
+state-required
 policy*.json
 *.hujson
+!obsidian/ops/policy.example.hujson
 __pycache__/
 *.py[cod]
 .pytest_cache/

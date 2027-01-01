@@ -11,13 +11,10 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    console recovery, project isolation, quota, price and the approved Mac key.
    Confirm acceptance of a software-only snapshot in Germany. Never snapshot
    the running vault. Get approval for builder, image and clone costs.
-2. Use the [private directory layout](../../docs/layout.md) for `obsidian`.
-   Use a clean reviewed checkout. Run from its root with `umask 077`. Use
-   absolute paths on encrypted storage outside Git and CI. Set `RUN` to a
-   fresh 0700 directory and `STATE_FILE` to the stable private local state path.
-   Export `TF_DATA_DIR` as a separate, stable, absolute 0700 directory
-   outside Git on the same private storage. Reuse it for every Terraform
-   command and release check for this deployment. Unset `TF_WORKSPACE`.
+2. Follow the [Mac setup](../../docs/layout.md) to select the signed-in
+   `PROTON_DRIVE_ROOT` and initialize Obsidian. Use Terraform 1.16.2 with
+   the locked hcloud provider 1.72.0. Run from the root of a clean, reviewed
+   checkout with `umask 077`. Unset `TF_WORKSPACE`. Keep a private terminal.
    Supply `HCLOUD_TOKEN` only through the private operator environment.
    Unset `HCLOUD_ENDPOINT` and `HETZNER_ENDPOINT` before planning and applying.
    These overrides are invisible in the plan. Clear debug logging and
@@ -31,6 +28,13 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    and hcloud plugin 1.9.0. Install the hcloud CLI (tested with 1.69.0)
    on the same PATH. Both clients must use the same vault token and
    default endpoints. Run commands individually.
+
+```bash
+RUN="$(./server new-run obsidian)"
+export RUN
+```
+
+Stop on failure. Create `build.json` there, then run the build steps.
 
 ```bash
 python3 obsidian/tools/bake.py prepare "$RUN"
@@ -57,8 +61,17 @@ snapshot and deployment prerequisites. Preserve the original build evidence.
 ## Assemble private input files
 
 Get owner approval for the specific project, snapshot and current costs.
-Use a fresh private run directory for each plan cycle. Copy the reviewed
-`manifest.json` unchanged. In `vault.tfvars.json` supply exactly these keys.
+Preserve the original build directory. Create a new directory for every
+plan cycle, including the follow-up check. Stop if either command fails.
+
+```bash
+RUN="$(./server new-run obsidian)"
+export RUN
+```
+
+Put exactly three files in `RUN`. Copy the reviewed `manifest.json`
+unchanged, collect `inventory.json` and prepare `vault.tfvars.json`
+with the following keys.
 
 - `image_id` is the approved decimal artifact ID string. Pin it permanently.
   Match `revision` and `run_id` to the original build variables.
@@ -99,26 +112,18 @@ trusts this evidence. It cannot authenticate the token or reserve capacity.
 
 ## Review and apply
 
-Verify Terraform 1.16.2 and the locked hcloud provider 1.72.0. Run each
-command once and stop on error. Immediately after initialization verify
-the workspace is exactly `default`.
+Check Drive sync in Finder. Verify the project and the absence of an
+existing deployment before first creation. The runner checks the backend
+and `default` workspace, then runs a refreshed, untargeted plan. Keep the
+same project-scoped token throughout planning and applying.
 
 ```bash
-terraform -chdir=obsidian/infra init -reconfigure -backend-config="path=$STATE_FILE"
-terraform -chdir=obsidian/infra workspace show
+./server status obsidian
+./server plan obsidian --mode create
 ```
 
-**Stop** on any other result. Only then run a refreshed, untargeted plan.
-
-```bash
-terraform -chdir=obsidian/infra plan -var-file="$RUN/vault.tfvars.json" -out="$RUN/vault.plan"
-terraform -chdir=obsidian/infra show -json "$RUN/vault.plan" > "$RUN/plan.json"
-python3 obsidian/tools/release.py check "$RUN" create
-terraform -chdir=obsidian/infra show "$RUN/vault.plan"
-```
-
-Generate `plan.json` only with the shown command from the exact saved file in
-the same directory. The checker reads `vault.plan` for create and refresh,
+The runner generates `plan.json` from the exact saved file in the same
+directory. The checker reads `vault.plan` for create and refresh,
 and `steady.plan` for steady. It checks the embedded configuration and lock
 against the reviewed checkout, runs local Terraform 1.16.2 `show -json`
 on that binary and requires an exact match with the parsed `plan.json`.
@@ -132,13 +137,19 @@ Verify exactly two creates, the inline firewall reference, no public ingress,
 the four restricted egress rules and both server protections. Review the
 source and saved plan together. The JSON checker cannot prove the origin
 of a file or detect all CLI overrides. Keep the JSON with its binary plan
-and protect both from edits. Apply only the exact reviewed file once.
+and protect both from edits. The local `review.json` binds the plan,
+inputs, credential fingerprint and state to this service and path.
+Apply only the reviewed file once. Check the displayed plan again and
+type the requested confirmation in a private terminal.
 
 ```bash
-terraform -chdir=obsidian/infra apply "$RUN/vault.plan"
+./server apply obsidian
 ```
 
-Back up state immediately. Record an immutable private `release` object
+Verify the new state reached Proton Drive. Under
+`$PROTON_DRIVE_ROOT/cloud-server/obsidian/releases/<release-id>/`,
+preserve the build manifest, accepted receipt, project ID, source revision,
+state lineage and serial. Record an immutable private `release.json` object
 with `server_id` and `firewall_id` strings from verified outputs, `image_id`
 from the approved pin, `digest` from the receipt, sorted `initial_endpoints`
 from the plan variables and `user_data` from the server's planned values
@@ -160,24 +171,26 @@ before proceeding and never create the markers manually.
 Even on failure run `passwd -l root` and confirm locked
 status with `passwd -S root` before logging out. Stop on any failure.
 
-Archive the creation JSON before reusing its path. Refresh inventory including
-the release record. Require exit code **0** from the follow-up plan.
+Keep the creation run intact. Follow [input assembly](#assemble-private-input-files)
+in a new `RUN` with the same manifest and variables and fresh inventory.
+Include the verified original release record. The default mode requires
+exit code **0** from Terraform and a successful steady release check.
 
 ```bash
-terraform -chdir=obsidian/infra plan -var-file="$RUN/vault.tfvars.json" \
-  -detailed-exitcode -out="$RUN/steady.plan"
-terraform -chdir=obsidian/infra show -json "$RUN/steady.plan" > "$RUN/plan.json"
-python3 obsidian/tools/release.py check "$RUN" steady
+./server plan obsidian
 ```
 
 Keep both saved plans privately. For later approved egress changes coordinate
-the guest filter first. Repeat the review with only `egress` changed and
-substitute `refresh` for `create` in the checker. Require only an in-place
-firewall destination change. Repeat backup, inventory and steady checks.
+the [guest and cloud filters](access.md#maintain-relay-and-certificate-access).
+Use `./server plan obsidian --mode refresh` with only `egress` changed.
+Require only an in-place firewall destination change. Review, then use
+`./server apply obsidian`. Repeat sync, inventory and steady checks.
 
 ## Interruptions and later approvals
 
-On any interruption preserve state and evidence. Stop retries. Inspect actual
+On any interruption preserve state and evidence. Follow the
+[state recovery procedure](../../docs/layout.md#recovery). An unresolved
+`apply-pending` marker blocks retries. Inspect actual
 resources, IDs, attachments, protection and backups in Console and compare
 against state and history. Even computed drift such as the firewall reporting
 its server attachment after creation needs review. Reconcile under separate

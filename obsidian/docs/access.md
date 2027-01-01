@@ -134,10 +134,10 @@ egress for rotation. Check DNS and NTP health and approved destinations too.
    prepare the union and final sets, check capacity and keep console recovery
    ready. Use the [release procedure](deploy.md) for each cloud change,
    changing only `egress`. Run
-   `python3 obsidian/tools/release.py check "$RUN" refresh`
+   `./server plan obsidian --mode refresh`
    and require only the existing firewall to update in place. Keep original
    `initial_endpoints` and release evidence. Review, apply the saved plan,
-   back up state and verify steady and actual rules each time.
+   confirm Proton Drive sync and verify steady and actual rules each time.
 2. Widen **cloud first**, then run `sudo /opt/vault/host/transport refresh FILE`
    on the guest with a private root-owned JSON file containing the entire
    union of `https`, `dns`, `ntp` arrays. Compare nft sets and persisted
