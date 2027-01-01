@@ -9,13 +9,13 @@ The fixture uses only synthetic local files. It simulates provider status,
 sync ownership, restoration and Fetch. It cannot prove those live gates.
 
 ```bash
-awk '/^```python$/{p=1;next} /^```$/{p=0} p' tests/obsidian/migration.md |
+awk '/^```python$/{p=1;next} /^```$/{p=0} p' obsidian/tests/migration.md |
   python3 -I - PATH_HERE --missing
 ```
 
 ## Manifest functions
 
-For the [migration guide](../../docs/obsidian/migration.md) use only this
+For the [migration guide](../docs/migration.md) use only this
 first Python block in a private local interpreter. Errors always stop the
 check. Preserve exact relative names for comparison. Check collisions on
 directory names too, even if the filesystem would merge them on copy.
@@ -155,6 +155,6 @@ compare(full, manifest(source, **ready), "source")
 print("PASS full restore, copy, selected Fetch, stop cases and rollback")
 ```
 
-Before approval rehearse the [rollback](../../docs/obsidian/migration.md)
+Before approval rehearse the [rollback](../docs/migration.md)
 with a dummy offline edit. Require its separate recovery and an unchanged
 source. Phone edits and the scheduled backup remain live acceptance checks.

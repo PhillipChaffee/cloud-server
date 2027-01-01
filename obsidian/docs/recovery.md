@@ -1,7 +1,7 @@
 # Recover and maintain the vault
 
 **Migration stays blocked until a completed automatic backup passes the
-[recovery checks](../../tests/obsidian/recovery.md).** Use synthetic
+[recovery checks](../tests/recovery.md).** Use synthetic
 `vault_trial` only. Obtain separate approval for paid resources,
 maintenance, enrollment, access changes, cleanup and eventual migration.
 Freeze production Terraform changes during the drill. Keep the original
@@ -49,7 +49,7 @@ of arguments, logs and reports.
    Serve mapping. Reboot without manual unlock or service starts. Require
    guard, tailscaled, SSH, CouchDB, bridge socket and Serve to return
    automatically, authenticated readiness and correct namespaces after
-   activation. Repeat the [access matrix](../../tests/obsidian/access.md)
+   activation. Repeat the [access matrix](../tests/access.md)
    for the authorized phase including both address families, TLS, relay
    and denials. Recheck seed, roster, revision and clean Fetch as below
    without changing original accounts. After rehearsal repeat the window
@@ -58,7 +58,7 @@ of arguments, logs and reports.
 
 ## Choose the recovery point
 
-After the [device trial](../../tests/obsidian/devices.md), pause writes
+After the [device trial](../tests/devices.md), pause writes
 at convergence. Record relative paths and SHA-256 for the final note and
 attachment from a verified clean client. Check both against the source.
 Save the matching remote document ID and winning `_rev`, roster,

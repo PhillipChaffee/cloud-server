@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.obsidian import release
+from obsidian.tools import release
 
 SERVER = "hcloud_server.sync"
 FIREWALL = "hcloud_firewall.sync"
@@ -91,7 +91,7 @@ def fixture(mode):
 
 
 def archive(plan):
-    root = Path("infra/obsidian")
+    root = Path("obsidian/infra")
     files = {"tfconfig/m-/" + p.name: p.read_bytes() for p in root.glob("*.tf")}
     files["tfconfig/modules.json"] = b'[{"Key":"","Dir":"."}]'
     files[".terraform.lock.hcl"] = (root / ".terraform.lock.hcl").read_bytes()
@@ -101,7 +101,7 @@ def archive(plan):
 
 
 def terraform_stub(path, version, fail_show):
-    root = Path("infra/obsidian").resolve()
+    root = Path("obsidian/infra").resolve()
     cli = path.parent / "terraform"
     cli.write_text(f"""#!{sys.executable} -I
 import json, os, sys, zipfile

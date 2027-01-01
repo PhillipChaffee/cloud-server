@@ -16,7 +16,7 @@ TERRAFORM_VERSION = "1.16.2"
 SERVER = "hcloud_server.sync"
 FIREWALL = "hcloud_firewall.sync"
 PROVIDER = "registry.terraform.io/hetznercloud/hcloud"
-TEMPLATE = Path(__file__).resolve().parents[2] / "infra/obsidian/first-boot.yaml.tftpl"
+TEMPLATE = Path(__file__).resolve().parents[1] / "infra/first-boot.yaml.tftpl"
 # Re-review the direct firewall ID assignment and both resource bodies before repinning.
 MAIN_SHA256 = "8eda3b797fbeec1013c89e36e3c474dfdb3fcbdd16ee2294b3f4235596ee06d3"
 PORTS = {("tcp", "443"): "https", ("tcp", "53"): "dns",

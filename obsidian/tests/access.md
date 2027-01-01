@@ -36,7 +36,7 @@ import json
 vault = "tag:vault"
 phones = ["ios", "ios6", "android", "android6"]
 wildcard = {"src": ["*"], "dst": ["*"], "ip": ["*"]}
-guide = Path("docs/obsidian/access.md").read_text()
+guide = Path("obsidian/docs/access.md").read_text()
 mobile = json.loads(guide.split("```json\n")[1].split("\n```")[0])
 
 
@@ -46,7 +46,7 @@ def allows(grants, src, dst, port):
                for grant in grants)
 
 
-policy = json.loads(Path("ops/obsidian/policy.example.hujson").read_text())
+policy = json.loads(Path("obsidian/ops/policy.example.hujson").read_text())
 assert set(policy) == {"hosts", "tagOwners", "grants", "tests"}
 assert policy["tagOwners"] == {vault: ["owner@example.com"]}
 hosts = policy["hosts"]
@@ -116,7 +116,8 @@ PY
    phone HTTPS denials in Mac-only mode. Discard the unsafe drafts. Never
    save this control. Validate both clean drafts without saving. Require
    every assertion including unrelated permissions to pass. Review all
-   other ports and protocols separately. Follow the [approval sequence](../../docs/obsidian/access.md).
+   other ports and protocols separately. Follow the
+   [approval sequence](../docs/access.md).
 2. In each approved phase confirm `sudo tailscale serve status` on the
    guest lists only tailnet HTTPS on the exact name and the expected
    loopback proxy. From the Mac run `tailscale ping "$sync_fqdn"` and

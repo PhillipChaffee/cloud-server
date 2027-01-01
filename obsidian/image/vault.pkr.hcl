@@ -42,7 +42,7 @@ build {
   sources = ["source.hcloud.vault"]
 
   provisioner "shell-local" {
-    inline = ["python3 tools/obsidian/bake.py wait '${var.run_dir}' '${build.ID}'"]
+    inline = ["python3 obsidian/tools/bake.py wait '${var.run_dir}' '${build.ID}'"]
   }
 
   post-processor "manifest" {

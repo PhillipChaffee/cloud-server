@@ -13,7 +13,7 @@ on encrypted storage outside Git and CI. Stop on missing evidence or drift.
    owner-approved devices independently. Review existing approvals, tag
    assignments and preauthorized keys. Reserve `tag:vault` for this one guest
    with only the owner as explicit tag owner. Check privileged admins too.
-2. Merge the [synthetic Mac-only example](../../ops/obsidian/policy.example.hujson)
+2. Merge the [synthetic Mac-only example](../ops/policy.example.hujson)
    into a **private copy** using the real owner and individual IPv4 and
    IPv6 host aliases (suffix `6`). Substitute a known existing unrelated
    permission and its tests for peer → service. Never grant a new permission
@@ -34,7 +34,7 @@ on encrypted storage outside Git and CI. Stop on missing evidence or drift.
 {"src":["ios","ios6","android","android6"],"dst":["tag:vault"],"ip":["tcp:443"]}
 ```
 
-Run the [merged policy checks](../../tests/obsidian/access.md) without
+Run the [merged policy checks](../tests/access.md) without
 saving either draft. After all pass and owner review, save **only Mac-only**
 and read back the effective policy. Enable MagicDNS and HTTPS after the
 owner accepts that the full neutral machine and tailnet DNS name will appear
@@ -83,7 +83,7 @@ to its own loopback on 5984 and only the socket on host 127.0.0.1:15984.
 Compare actual namespaces, interfaces, routes and listeners using
 `lsns -t net`, `ss -lntp` and `nsenter -t PID -n` with the CouchDB main
 PID. Verify an ordinary host process cannot reach either port. Require the
-[database lab](../../tests/obsidian/database) isolation and restart tests
+[database lab](../tests/database) isolation and restart tests
 on a matching disposable clone. Never run its fault injections here.
 After isolation and Mac SSH checks pass, run on the guest.
 
@@ -133,7 +133,8 @@ egress for rotation. Check DNS and NTP health and approved destinations too.
 1. Coordinate **both** filters before editing either. Save previous sets,
    prepare the union and final sets, check capacity and keep console recovery
    ready. Use the [release procedure](deploy.md) for each cloud change,
-   changing only `egress`. Run `python3 tools/obsidian/release.py check "$RUN" refresh`
+   changing only `egress`. Run
+   `python3 obsidian/tools/release.py check "$RUN" refresh`
    and require only the existing firewall to update in place. Keep original
    `initial_endpoints` and release evidence. Review, apply the saved plan,
    back up state and verify steady and actual rules each time.

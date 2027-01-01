@@ -13,7 +13,7 @@ import sys
 import tarfile
 import time
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
     "host": "bootstrap guard.nft guard.service transport tailscaled.conf sshd.conf",
     "db": "configure local.ini isolation.conf bridge.socket bridge.service check-namespace members.py",
@@ -27,9 +27,9 @@ def require(ok, message):
 
 
 def bundle(root):
-    paths = [Path("image/obsidian") / name for name in ("stage", "seal", "packages.lock.json")]
+    paths = [Path("image") / name for name in ("stage", "seal", "packages.lock.json")]
     for group, names in GROUPS.items():
-        directory = Path("ops/obsidian") / group
+        directory = Path("ops") / group
         require({p.name for p in (root / directory).iterdir()} == set(names.split()),
                 f"missing or unexpected assets under {directory}, including required members.py in db")
         paths.extend(directory / name for name in names.split())
@@ -38,7 +38,9 @@ def bundle(root):
         for path in paths:
             source = root / path
             require(source.resolve() == source and source.is_file(), f"missing or linked {path}")
-            entry = tarfile.TarInfo(path.as_posix())
+            # The guest expects image/obsidian and ops/obsidian under /run/vault-build.
+            kind, *parts = path.parts
+            entry = tarfile.TarInfo(Path(kind, "obsidian", *parts).as_posix())
             entry.size = source.stat().st_size
             with source.open("rb") as content:
                 archive.addfile(entry, content)
@@ -68,7 +70,7 @@ def prepare(directory, root=ROOT):
     payload = bundle(root)
     values.update(run_id=secrets.token_hex(16), digest=hashlib.sha256(payload).hexdigest(),
                   run_dir=str(directory))
-    data = (root / "image/obsidian/build.yaml.tftpl").read_text()
+    data = (root / "image/build.yaml.tftpl").read_text()
     data = data.replace("@RUN@", values["run_id"]).replace("@BASE@", values["base_image_id"])
     data = data.replace("@DIGEST@", values["digest"]).replace("@BUNDLE@", base64.b64encode(payload).decode())
     require(len(data.encode()) <= 32768, "user-data exceeds 32 KiB")

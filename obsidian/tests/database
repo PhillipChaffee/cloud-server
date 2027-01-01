@@ -105,7 +105,7 @@ def readiness(wait):
 
 
 def fixtures():
-    here = Path(__file__).resolve().parents[2] / "ops/obsidian/db"
+    here = Path(__file__).resolve().parents[1] / "ops/db"
     config_script = runpy.run_path(str(here / "configure"))
     readiness(config_script["wait_ready"])
     prepare = config_script["prepare"]

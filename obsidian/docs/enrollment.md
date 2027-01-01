@@ -78,7 +78,7 @@ Never retry by dropping a database or resetting a client.
    their session identity and database access.
    Run `vault_members vault_trial verify` with the same roster and member
    passwords. Require fresh member sync and the
-   [pre-phone checks](../../tests/obsidian/devices.md). Clear temporary
+   [pre-phone checks](../tests/devices.md). Clear temporary
    credentials from the client. Keep phones denied on any failure.
 
 ## Phone setup
@@ -101,7 +101,7 @@ Never retry by dropping a database or resetting a client.
    correct individual login, paths, all encryption options and full chunk
    downloads. Choose **Fetch** from the existing remote. Stop on prompts
    to overwrite or rebuild the remote. Discard links and clear clipboards.
-   Complete the [device trial](../../tests/obsidian/devices.md).
+   Complete the [device trial](../tests/devices.md).
 
 ## Remove or replace one device
 
@@ -116,8 +116,9 @@ membership, verifies the new policy, deletes the user and requires denial
 of both the password and that cookie. Both must fail authentication or
 show only an anonymous identity at `/_session` and lose database access.
 With no members the only allowed member role is `_admin`. Verify the
-remaining roster with `verify` if nonempty. Keep access closed on failure. If a password is unavailable,
-isolate the node and service until the owner can complete local recovery.
+remaining roster with `verify` if nonempty. Keep access closed on failure.
+If a password is unavailable, isolate the node and service until the owner
+can complete local recovery.
 
 Existing copies and keys remain readable. For planned replacement use
 `apply` with the full approved roster and a fresh password for the removed

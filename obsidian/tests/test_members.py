@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
-    "members", Path(__file__).resolve().parents[2] / "ops/obsidian/db/members.py"
+    "members", Path(__file__).resolve().parents[1] / "ops/db/members.py"
 )
 members = importlib.util.module_from_spec(spec)
 with patch("sys.dont_write_bytecode", True):

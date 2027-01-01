@@ -1,6 +1,6 @@
 # Recovery acceptance
 
-Walk the [runbook](../../docs/obsidian/recovery.md) with one fault per row.
+Walk the [runbook](../docs/recovery.md) with one fault per row.
 Use hypothetical inventory only for dangerous cases. Never boot a bad case.
 
 | Fixture or change | Required result |
@@ -29,10 +29,10 @@ from subprocess import check_output
 from tarfile import open as archive
 from tempfile import TemporaryDirectory
 
-book = Path("docs/obsidian/recovery.md").read_text()
+book = Path("obsidian/docs/recovery.md").read_text()
 command = next(line.strip() for line in book.splitlines()
                if line.lstrip().startswith("tar -C "))
-with TemporaryDirectory(dir="/private/tmp") as tmp:
+with TemporaryDirectory() as tmp:
     root = Path(tmp)
     link = root / "opt/couchdb/data"
     link.parent.mkdir(parents=True)

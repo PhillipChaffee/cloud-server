@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.obsidian.bake import matches, prepare, wait, ROOT
+from obsidian.tools.bake import matches, prepare, wait, ROOT
 
 
 class Receipt(unittest.TestCase):
@@ -26,8 +26,8 @@ class Receipt(unittest.TestCase):
         self.run_dir = self.root / "run"
         self.run_dir.mkdir(mode=0o700)
         for group in ["ops", "image"]:
-            shutil.copytree(ROOT / group / "obsidian", self.root / group / "obsidian")
-        self.member = self.root / "ops/obsidian/db/members.py"
+            shutil.copytree(ROOT / group, self.root / group)
+        self.member = self.root / "ops/db/members.py"
         if not self.member.exists():
             self.member.write_text("# synthetic member fixture")
         config = dict(base_image_id="81", build_firewall_id="49", revision="f" * 12)
@@ -61,7 +61,7 @@ class Receipt(unittest.TestCase):
     def test_receipt(self):
         line = self.prepared()
         with patch("time.sleep", side_effect=lambda delay: self.receipt.write_text(line)) as sleep, \
-                patch("tools.obsidian.bake.stop_builder") as stop:
+                patch("obsidian.tools.bake.stop_builder") as stop:
             wait(self.run_dir, "52")
             sleep.assert_called_once_with(5)
             stop.assert_called_once()
@@ -158,7 +158,13 @@ class Receipt(unittest.TestCase):
         self.assertEqual(hashlib.sha256(blob).hexdigest(), line.split()[3])
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:xz") as archive:
             self.assertIn("ops/obsidian/db/members.py", archive.getnames())
+            for name in ("stage", "seal", "packages.lock.json"):
+                self.assertIn(f"image/obsidian/{name}", archive.getnames())
             self.assertEqual(len(archive.getnames()), 16)
+            for member in archive:
+                kind, service, *parts = Path(member.name).parts
+                self.assertEqual(service, "obsidian")
+                self.assertEqual(archive.extractfile(member).read(), self.root.joinpath(kind, *parts).read_bytes())
         self.run_dir.rename(self.root / "old")
         self.run_dir.mkdir(mode=0o700)
         shutil.copy(self.root / "old/build.json", self.run_dir)

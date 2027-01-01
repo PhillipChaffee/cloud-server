@@ -11,7 +11,7 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    console recovery, project isolation, quota, price and the approved Mac key.
    Confirm acceptance of a software-only snapshot in Germany. Never snapshot
    the running vault. Get approval for builder, image and clone costs.
-2. Use the [private directory layout](../layout.md) for `obsidian`.
+2. Use the [private directory layout](../../docs/layout.md) for `obsidian`.
    Use a clean reviewed checkout. Run from its root with `umask 077`. Use
    absolute paths on encrypted storage outside Git and CI. Set `RUN` to a
    fresh 0700 directory and `STATE_FILE` to the stable private local state path.
@@ -33,11 +33,11 @@ gate. Stop on a failed check, unexpected change or uncertain provider response.
    default endpoints. Run commands individually.
 
 ```bash
-python3 tools/obsidian/bake.py prepare "$RUN"
-packer init image/obsidian
-packer fmt -check image/obsidian
-packer validate -var-file="$RUN/build.pkrvars.hcl" image/obsidian
-packer build -var-file="$RUN/build.pkrvars.hcl" image/obsidian
+python3 obsidian/tools/bake.py prepare "$RUN"
+packer init obsidian/image
+packer fmt -check obsidian/image
+packer validate -var-file="$RUN/build.pkrvars.hcl" obsidian/image
+packer build -var-file="$RUN/build.pkrvars.hcl" obsidian/image
 ```
 
 During the build compare the VNC line `PASS RUN_ID SERVER_ID DIGEST` to
@@ -104,17 +104,17 @@ command once and stop on error. Immediately after initialization verify
 the workspace is exactly `default`.
 
 ```bash
-terraform -chdir=infra/obsidian init -reconfigure -backend-config="path=$STATE_FILE"
-terraform -chdir=infra/obsidian workspace show
+terraform -chdir=obsidian/infra init -reconfigure -backend-config="path=$STATE_FILE"
+terraform -chdir=obsidian/infra workspace show
 ```
 
 **Stop** on any other result. Only then run a refreshed, untargeted plan.
 
 ```bash
-terraform -chdir=infra/obsidian plan -var-file="$RUN/vault.tfvars.json" -out="$RUN/vault.plan"
-terraform -chdir=infra/obsidian show -json "$RUN/vault.plan" > "$RUN/plan.json"
-python3 tools/obsidian/release.py check "$RUN" create
-terraform -chdir=infra/obsidian show "$RUN/vault.plan"
+terraform -chdir=obsidian/infra plan -var-file="$RUN/vault.tfvars.json" -out="$RUN/vault.plan"
+terraform -chdir=obsidian/infra show -json "$RUN/vault.plan" > "$RUN/plan.json"
+python3 obsidian/tools/release.py check "$RUN" create
+terraform -chdir=obsidian/infra show "$RUN/vault.plan"
 ```
 
 Generate `plan.json` only with the shown command from the exact saved file in
@@ -135,7 +135,7 @@ of a file or detect all CLI overrides. Keep the JSON with its binary plan
 and protect both from edits. Apply only the exact reviewed file once.
 
 ```bash
-terraform -chdir=infra/obsidian apply "$RUN/vault.plan"
+terraform -chdir=obsidian/infra apply "$RUN/vault.plan"
 ```
 
 Back up state immediately. Record an immutable private `release` object
@@ -164,10 +164,10 @@ Archive the creation JSON before reusing its path. Refresh inventory including
 the release record. Require exit code **0** from the follow-up plan.
 
 ```bash
-terraform -chdir=infra/obsidian plan -var-file="$RUN/vault.tfvars.json" \
+terraform -chdir=obsidian/infra plan -var-file="$RUN/vault.tfvars.json" \
   -detailed-exitcode -out="$RUN/steady.plan"
-terraform -chdir=infra/obsidian show -json "$RUN/steady.plan" > "$RUN/plan.json"
-python3 tools/obsidian/release.py check "$RUN" steady
+terraform -chdir=obsidian/infra show -json "$RUN/steady.plan" > "$RUN/plan.json"
+python3 obsidian/tools/release.py check "$RUN" steady
 ```
 
 Keep both saved plans privately. For later approved egress changes coordinate

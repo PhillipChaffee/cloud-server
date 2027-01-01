@@ -1,6 +1,6 @@
 # Device acceptance on synthetic data
 
-Use [enrollment](../../docs/obsidian/enrollment.md) and the
+Use [enrollment](../docs/enrollment.md) and the
 [access matrix](access.md). Require owner approval for live tests.
 Record pass or failure, versions, timings and hashes privately on encrypted
 storage. Keep credentials, cookies, setup links, logs, addresses and test

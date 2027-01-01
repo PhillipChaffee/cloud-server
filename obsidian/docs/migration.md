@@ -1,9 +1,9 @@
 # Migrate one verified Mac copy
 
 Keep personal data out of the trial. First pass the synthetic
-[device tests](../../tests/obsidian/devices.md) and the
+[device tests](../tests/devices.md) and the
 [automatic backup restore drill](recovery.md), including cleanup.
-Rehearse the [offline fixture](../../tests/obsidian/migration.md).
+Rehearse the [offline fixture](../tests/migration.md).
 Follow the [deployment gates](deploy.md). Record evidence and pending
 checks privately on encrypted storage outside every vault, Git and CI.
 Treat filenames and hashes as private. Stop on any error or uncertainty.
@@ -23,7 +23,7 @@ Treat filenames and hashes as private. Stop on any error or uncertainty.
    engine on the restore, staging or destination folders. Check Obsidian
    Sync and plugin configuration too. Keep old clients closed and prevent
    automatic opening. Recheck after restarts.
-3. Use the [manifest functions](../../tests/obsidian/migration.md#manifest-functions)
+3. Use the [manifest functions](../tests/migration.md#manifest-functions)
    in a private, unrecorded Python session. Assign `source`, `restored`
    and `copy` to distinct absolute local `Path` objects with no symlink
    components or nesting. Use fresh destinations on encrypted storage.

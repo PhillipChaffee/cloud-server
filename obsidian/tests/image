@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # No argument runs disposable fixtures. Pass a read-only mounted guest on a Noble helper.
 set -euo pipefail
-here=$(cd "$(dirname "$0")/../../image/obsidian" && pwd)
+here=$(cd "$(dirname "$0")/../image" && pwd)
 python3 -I - "$here" "$@" <<'PY'
 import hashlib
 import json
@@ -22,7 +22,9 @@ if len(sys.argv) > 2:
     if len(sys.argv) != 3 or root == Path("/") or not os.path.ismount(root) \
             or not os.statvfs(root).f_flag & os.ST_RDONLY:
         sys.exit("use a separate read-only guest mount")
-    seal["inspect_image"](root)
+    # Compare a mounted image against this checkout's assets on the helper.
+    with patch.dict(seal["inspect_image"].__globals__, SOURCE=here.parent / "ops"):
+        seal["inspect_image"](root)
     stage["offline_check"](root)
     sys.exit(0)
 

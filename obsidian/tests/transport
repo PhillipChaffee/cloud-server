@@ -83,7 +83,7 @@ fi
 if (( $# )); then
     here=$host
 else
-    here=$(cd "$(dirname "$0")/../../ops/obsidian/host" && pwd)
+    here=$(cd "$(dirname "$0")/../ops/host" && pwd)
 fi
 python3 -I - "$here" "$@" <<'PY'
 from contextlib import ExitStack
